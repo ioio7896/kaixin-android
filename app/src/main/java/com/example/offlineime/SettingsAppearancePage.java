@@ -7,13 +7,18 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /** Builds the "外观反馈" settings section and manages live skin/candidate previews. */
 final class SettingsAppearancePage {
     private final SettingsActivity host;
+    private LinearLayout skinRow;
     private TextView skinChoice;
+    private TextView customBgValue;
+    private View customBgExtrasGroup;
     private KeyboardSkinPreview skinPreview;
     private KeyboardSkinPreview sizingPreview;
+    private Runnable repaintKeyStyle;
 
     SettingsAppearancePage(SettingsActivity host) {
         this.host = host;
@@ -26,7 +31,12 @@ final class SettingsAppearancePage {
         host.rows.addSegmentedChoice(content, host.getString(R.string.settings_pref_appearance_mode), "appearance_mode",
                 host.getResources().getStringArray(R.array.settings_pref_appearance_mode_options),
                 new String[]{"system", "light", "dark"},
-                preferences.getBoolean("dark", false) ? "dark" : "system");
+                () -> KeyboardTheme.appearanceMode(preferences));
+        repaintKeyStyle = host.rows.addSegmentedChoice(content, host.getString(R.string.settings_pref_key_style), KeyboardTheme.PREF_KEY_STYLE,
+                host.getResources().getStringArray(R.array.settings_pref_key_style_options),
+                new String[]{KeyboardTheme.STYLE_SCULPTED, KeyboardTheme.STYLE_SOFT_FLAT, KeyboardTheme.STYLE_BORDERLESS},
+                () -> KeyboardTheme.keyStyle(preferences, KeyboardTheme.selectedSkin(preferences)));
+        addCustomBackgroundControls(content);
         host.rows.addSwitch(content, host.getString(R.string.settings_pref_high_contrast), "high_contrast", false);
         host.rows.addChoice(content, host.getString(R.string.settings_pref_one_hand_side), "one_hand_side",
                 host.getResources().getStringArray(R.array.settings_pref_one_hand_side_options),
@@ -56,25 +66,25 @@ final class SettingsAppearancePage {
         host.rows.addChoice(content, host.getString(R.string.settings_pref_sound_volume), "sound_volume",
                 host.getResources().getStringArray(R.array.settings_pref_sound_volume_options),
                 new String[]{"off", "low", "medium", "high"}, "off");
+        refreshPreview(null, 0);
     }
 
     void refreshPreview(String key, int value) {
         if (skinPreview == null) return;
         SharedPreferences preferences = host.preferences();
-        KeyboardTheme.Skin selected = KeyboardTheme.skin(preferences.getString("theme", "system"));
+        KeyboardTheme.Skin selected = KeyboardTheme.selectedSkin(preferences);
         skinChoice.setText(host.getString(R.string.setting_choice_value, selected.label));
-        skinChoice.setContentDescription("键盘皮肤，当前" + selected.label + "，点击选择");
-        if (skinChoice.getParent() instanceof View) {
-            ((View) skinChoice.getParent()).setContentDescription(skinChoice.getContentDescription());
-        }
+        skinRow.setContentDescription(host.getString(R.string.settings_label_value,
+                host.getString(R.string.settings_appearance_skin), selected.label));
+        if (repaintKeyStyle != null) repaintKeyStyle.run();
+        updateCustomBackgroundUi();
         skinPreview.refresh(key, value);
         if (sizingPreview != null) sizingPreview.refresh(key, value);
     }
 
     private void addSkinControls(LinearLayout parent) {
-        SharedPreferences preferences = host.preferences();
         UiTokens.Palette palette = host.palette();
-        LinearLayout skinRow = new LinearLayout(host);
+        skinRow = new LinearLayout(host);
         skinRow.setGravity(Gravity.CENTER_VERTICAL);
         skinRow.setPadding(host.dp(SettingsUi.CARD_INSET), 0, host.dp(SettingsUi.CARD_INSET), 0);
         skinRow.setMinimumHeight(host.dp(SettingsUi.ROW_MIN_HEIGHT));
@@ -88,7 +98,6 @@ final class SettingsAppearancePage {
         skinChoice.setMaxWidth(host.dp(160));
         skinChoice.setMinimumHeight(host.dp(UiTokens.MIN_TOUCH));
         host.bindPalette(skinChoice, () -> skinChoice.setTextColor(host.palette().accent));
-        skinChoice.setOnClickListener(v -> showSkinPicker());
         skinChoice.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         skinRow.addView(skinChoice, new LinearLayout.LayoutParams(-2, -2));
         skinRow.setOnClickListener(v -> showSkinPicker());
@@ -96,15 +105,91 @@ final class SettingsAppearancePage {
         host.bindPalette(skinRow, () -> skinRow.setBackground(host.pressableRoundRect(
                 Color.TRANSPARENT, host.palette().accentSoft, SettingsUi.CONTROL_RADIUS)));
         parent.addView(skinRow, new LinearLayout.LayoutParams(-1, -2));
-        skinPreview = new KeyboardSkinPreview(host, KeyboardTheme.from(host, preferences.getBoolean("dark", false)));
-        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, host.dp(132));
+        skinPreview = new KeyboardSkinPreview(host);
+        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, host.dp(136));
         previewParams.setMargins(host.dp(SettingsUi.CARD_INSET), 0, host.dp(SettingsUi.CARD_INSET), 0);
         parent.addView(skinPreview, previewParams);
         TextView note = host.text(host.getString(R.string.settings_appearance_skin_summary), 13, palette.textSecondary);
         note.setPadding(host.dp(SettingsUi.CARD_INSET), host.dp(10),
                 host.dp(SettingsUi.CARD_INSET), host.dp(14));
         parent.addView(note, new LinearLayout.LayoutParams(-1, -2));
-        refreshPreview(null, 0);
+    }
+
+    private void addCustomBackgroundControls(LinearLayout parent) {
+        UiTokens.Palette palette = host.palette();
+        LinearLayout pickRow = new LinearLayout(host);
+        pickRow.setTag("setting-choice");
+        pickRow.setGravity(Gravity.CENTER_VERTICAL);
+        pickRow.setPadding(host.dp(SettingsUi.CARD_INSET), host.dp(10), host.dp(SettingsUi.CARD_INSET), host.dp(10));
+        pickRow.setMinimumHeight(host.dp(SettingsUi.ROW_MIN_HEIGHT));
+        LinearLayout labels = new LinearLayout(host);
+        labels.setTag("setting-choice");
+        labels.setOrientation(LinearLayout.VERTICAL);
+        labels.addView(host.text(host.getString(R.string.settings_pref_custom_bg), UiTokens.BODY_SP, palette.textPrimary),
+                new LinearLayout.LayoutParams(-1, -2));
+        TextView detail = host.text(host.getString(R.string.settings_pref_custom_bg_summary), UiTokens.CAPTION_SP, palette.textSecondary);
+        LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(-1, -2);
+        detailLp.topMargin = host.dp(3);
+        labels.addView(detail, detailLp);
+        labels.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        LinearLayout.LayoutParams labelsLp = new LinearLayout.LayoutParams(0, -2, 1);
+        labelsLp.rightMargin = host.dp(10);
+        pickRow.addView(labels, labelsLp);
+
+        customBgValue = host.text("", 14, palette.accent);
+        customBgValue.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        customBgValue.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        pickRow.addView(customBgValue, new LinearLayout.LayoutParams(-2, -2));
+        pickRow.setBackground(host.pressableRoundRect(Color.TRANSPARENT, palette.surfaceMuted, SettingsUi.CONTROL_RADIUS));
+        pickRow.setFocusable(true);
+        pickRow.setOnClickListener(v -> host.launchCustomBackgroundPicker());
+        parent.addView(pickRow, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout extras = new LinearLayout(host);
+        extras.setOrientation(LinearLayout.VERTICAL);
+        addGroupDivider(extras, palette.divider);
+        host.rows.addNumber(extras, host.getString(R.string.settings_pref_custom_bg_dim),
+                KeyboardBackgroundStore.PREF_DIM, 20, 85, KeyboardBackgroundStore.DEFAULT_DIM, 5, "%");
+        addGroupDivider(extras, palette.divider);
+
+        LinearLayout clearRow = new LinearLayout(host);
+        clearRow.setTag("setting-choice");
+        clearRow.setGravity(Gravity.CENTER_VERTICAL);
+        clearRow.setPadding(host.dp(SettingsUi.CARD_INSET), host.dp(10), host.dp(SettingsUi.CARD_INSET), host.dp(10));
+        clearRow.setMinimumHeight(host.dp(SettingsUi.ROW_MIN_HEIGHT));
+        TextView clearText = host.text(host.getString(R.string.settings_pref_custom_bg_clear), UiTokens.BODY_SP, palette.danger);
+        clearRow.addView(clearText, new LinearLayout.LayoutParams(-1, -2));
+        clearRow.setBackground(host.pressableRoundRect(Color.TRANSPARENT, palette.dangerSoft, SettingsUi.CONTROL_RADIUS));
+        clearRow.setFocusable(true);
+        clearRow.setOnClickListener(v -> {
+            KeyboardBackgroundStore.clear(host);
+            Toast.makeText(host, R.string.settings_pref_custom_bg_cleared, Toast.LENGTH_SHORT).show();
+            refreshPreview(null, 0);
+        });
+        extras.addView(clearRow, new LinearLayout.LayoutParams(-1, -2));
+        customBgExtrasGroup = extras;
+        parent.addView(extras, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void addGroupDivider(LinearLayout parent, int color) {
+        View divider = new View(host);
+        divider.setBackgroundColor(color);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Math.max(1, host.dp(1)));
+        lp.setMargins(host.dp(SettingsUi.CARD_INSET), 0, host.dp(SettingsUi.CARD_INSET), 0);
+        parent.addView(divider, lp);
+    }
+
+    private void updateCustomBackgroundUi() {
+        if (customBgValue == null) return;
+        boolean active = KeyboardBackgroundStore.isActive(host);
+        int status = !active ? R.string.settings_pref_custom_bg_choose
+                : host.preferences().getBoolean("high_contrast", false) ? R.string.settings_pref_custom_bg_paused
+                : R.string.settings_pref_custom_bg_active;
+        String message = host.getString(status);
+        customBgValue.setText(host.getString(R.string.setting_choice_value, message));
+        ((View) customBgValue.getParent()).setContentDescription(host.getString(R.string.settings_label_value,
+                host.getString(R.string.settings_pref_custom_bg), message));
+        if (customBgExtrasGroup != null) customBgExtrasGroup.setVisibility(active ? View.VISIBLE : View.GONE);
     }
 
     private void showSkinPicker() {
@@ -113,10 +198,11 @@ final class SettingsAppearancePage {
         RoundedCardPopup menu = RoundedCardPopup.settings(host, host.getString(R.string.settings_appearance_skin)).width(360);
         LinearLayout grid = new LinearLayout(host);
         grid.setOrientation(LinearLayout.VERTICAL);
-        String selected = KeyboardTheme.skin(preferences.getString("theme", "system")).id;
+        String selected = KeyboardTheme.selectedSkin(preferences).id;
         boolean dark = KeyboardTheme.resolveDark(host);
         for (int start = 0; start < KeyboardTheme.SKINS.size(); start += 2) {
             LinearLayout row = new LinearLayout(host);
+            row.setBaselineAligned(false);
             for (int column = 0; column < 2; column++) {
                 int index = start + column;
                 LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(0, -2, 1);
@@ -129,27 +215,43 @@ final class SettingsAppearancePage {
                 boolean checked = skin.id.equals(selected);
                 LinearLayout tile = new LinearLayout(host);
                 tile.setOrientation(LinearLayout.VERTICAL);
-                tile.setPadding(host.dp(4), host.dp(4), host.dp(4), host.dp(2));
+                tile.setPadding(host.dp(4), host.dp(4), host.dp(4), host.dp(4));
                 GradientDrawable border = host.roundRect(palette.surfaceMuted, UiTokens.RADIUS_CONTROL);
                 border.setStroke(host.dp(checked ? 2 : 1), checked ? palette.accent : palette.divider);
                 tile.setBackground(border);
+                String previewStyle = !checked && skin.preferredStyle != null
+                        ? skin.preferredStyle : KeyboardTheme.keyStyle(preferences, skin);
                 KeyboardSkinPreview preview = new KeyboardSkinPreview(host,
-                        KeyboardTheme.forSkin(host, skin.id, dark, false));
+                        KeyboardTheme.forSkinPreview(host, skin, dark, previewStyle));
                 preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                tile.addView(preview, new LinearLayout.LayoutParams(-1, host.dp(86)));
+                tile.addView(preview, new LinearLayout.LayoutParams(-1, host.dp(88)));
                 TextView name = host.text(skin.label + (checked ? "  ✓" : ""), 13,
                         checked ? palette.accent : palette.textPrimary);
                 name.setGravity(Gravity.CENTER);
                 name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                name.setMinimumHeight(host.dp(34));
+                name.setPadding(0, host.dp(4), 0, skin.subtitle.isEmpty() ? host.dp(4) : 0);
                 tile.addView(name, new LinearLayout.LayoutParams(-1, -2));
+                if (!skin.subtitle.isEmpty()) {
+                    TextView sub = host.text(skin.subtitle, 10, palette.textSecondary);
+                    sub.setGravity(Gravity.CENTER);
+                    sub.setSingleLine(true);
+                    sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    sub.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    sub.setPadding(0, host.dp(1), 0, host.dp(3));
+                    tile.addView(sub, new LinearLayout.LayoutParams(-1, -2));
+                }
                 tile.setSelected(checked);
                 tile.setFocusable(true);
                 tile.setMinimumHeight(host.dp(UiTokens.MIN_TOUCH));
-                tile.setContentDescription(skin.label + (checked ? "，已选择" : "，点击使用"));
+                tile.setContentDescription(skin.label
+                        + (skin.subtitle.isEmpty() ? "" : "，" + skin.subtitle)
+                        + (checked ? "，已选择" : "，点击使用"));
                 tile.setOnClickListener(v -> {
-                    preferences.edit().putString("theme", skin.id).apply();
-                    refreshPreview(null, 0);
+                    if (!checked) {
+                        SharedPreferences.Editor editor = preferences.edit().putString(KeyboardTheme.PREF_SKIN, skin.id);
+                        if (skin.preferredStyle != null) editor.remove(KeyboardTheme.PREF_KEY_STYLE);
+                        editor.apply();
+                    }
                     menu.dismiss();
                 });
                 row.addView(tile, tileParams);
@@ -157,7 +259,7 @@ final class SettingsAppearancePage {
             grid.addView(row, new LinearLayout.LayoutParams(-1, -2));
         }
         menu.content(grid);
-        host.showChoicePopup(skinChoice, menu);
+        host.showChoicePopup(skinRow, menu);
     }
 
     private void addSizingControls(LinearLayout parent) {
@@ -173,7 +275,10 @@ final class SettingsAppearancePage {
         host.rows.addExpandableHelp(parent, host.getString(R.string.settings_help_keyboard_height),
                 host.getString(R.string.settings_help_keyboard_height_detail));
         host.rows.addNumber(parent, host.getString(R.string.settings_pref_key_font), "key_font", 14, 24, 20, 2, " sp");
-        host.rows.addNumber(parent, host.getString(R.string.settings_pref_key_radius), "key_radius", 0, 16, 12, 2, " dp");
-        host.rows.addNumber(parent, host.getString(R.string.settings_pref_key_gap), "key_gap", 0, 3, 2, 1, " dp");
+        host.rows.addSegmentedChoice(parent, host.getString(R.string.settings_pref_key_weight), "key_weight",
+                host.getResources().getStringArray(R.array.settings_pref_key_weight_options),
+                new String[]{"400", "500", "600"}, String.valueOf(KeyboardTheme.DEFAULT_KEY_WEIGHT));
+        host.rows.addNumber(parent, host.getString(R.string.settings_pref_key_radius), "key_radius", 0, 16, KeyboardTheme.DEFAULT_RADIUS, 2, " dp");
+        host.rows.addNumber(parent, host.getString(R.string.settings_pref_key_gap), "key_gap", 0, 3, KeyboardTheme.DEFAULT_GAP, 1, " dp");
     }
 }

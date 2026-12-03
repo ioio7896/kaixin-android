@@ -9,6 +9,8 @@ import android.view.WindowManager;
 
 /** Shared, unscaled keyboard geometry for the window and its content. */
 final class KeyboardPlacement {
+    static final String PREF_HARDWARE_COMPACT = "hw_keyboard_hide_soft";
+
     private KeyboardPlacement() { }
     static String side(SharedPreferences p) {
         String value = p.getString("one_hand_side", p.getBoolean("one_hand", false) ? "right" : "off");
@@ -44,12 +46,14 @@ final class KeyboardPlacement {
     }
     static boolean isTabletWidth(Context c) { return availableWidthDp(c) >= 600; }
     static boolean hardwareKeyboardConnected(Context c) {
-        return c.getResources().getConfiguration().hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO;
+        Configuration config = c.getResources().getConfiguration();
+        return (config.keyboard == Configuration.KEYBOARD_QWERTY || config.keyboard == Configuration.KEYBOARD_12KEY)
+                && config.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES;
     }
     static boolean hardwareCompactBar(Context c, SharedPreferences p) {
         return hardwareKeyboardConnected(c)
                 && p.getBoolean("hw_keyboard_enabled", true)
-                && p.getBoolean("hw_keyboard_hide_soft", true);
+                && p.getBoolean(PREF_HARDWARE_COMPACT, false);
     }
     static String preset(Context c, SharedPreferences p) {
         return p.getString("tablet_preset_" + axis(c), "legacy");

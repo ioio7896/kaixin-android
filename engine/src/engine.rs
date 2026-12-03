@@ -304,7 +304,9 @@ pub struct Request<'a> {
     pub prev: &'a str,
     pub flags: u32,
     pub limit: usize,
-    pub touch_corrections: &'a [(String, i32)],
+    /// Consecutive triples: raw key position, ASCII neighbor, and penalty.
+    pub touch_corrections: &'a [i32],
+    pub creation_strokes: &'a str,
 }
 
 pub struct Engine {
@@ -385,6 +387,16 @@ impl Engine {
             if user.blocked_set().is_some() {
                 candidates.retain(|c| !user.is_blocked(&c.word));
             }
+        }
+        if req.flags & F_CREATION != 0 && !req.creation_strokes.is_empty() && !candidates.is_empty() {
+            let traditional = req.flags & F_TRADITIONAL != 0;
+            let strokes = self.suggest_stroke_cancellable(req.creation_strokes, traditional, 10_000, cancel)?;
+            let allowed: FxHashSet<u32> = strokes.unwrap_or_default().into_iter()
+                .map(|(cp, _, _)| cp).collect();
+            candidates.retain(|candidate| {
+                let mut chars = candidate.word.chars();
+                chars.next().is_some_and(|c| allowed.contains(&(c as u32))) && chars.next().is_none()
+            });
         }
         cancel.check()?;
         Ok((candidates, may_have_more))

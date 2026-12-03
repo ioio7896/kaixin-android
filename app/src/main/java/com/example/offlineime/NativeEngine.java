@@ -41,9 +41,14 @@ final class NativeEngine {
     static native long cancelQueries(long handle);
     private static native String[] standardSyllables();
 
+    static native String encodeShuangpin(String syllable);
+    static native String[] shuangpinChoices(String keys);
+    /** Encoded query constraint followed by up to eight display paths. */
+    static native String[] decodeShuangpin(String raw, String locks, int[] spans);
+
     /** A byte indicating possible truncation, followed by little-endian candidate rows. */
     static native byte[] query(long handle, int mode, String raw, String constraint,
-                               String previous2, String previous, int flags, int limit, String[] touches,
+                               String previous2, String previous, int flags, int limit, int[] touches, String creationStrokes,
                                long cancelGen);
     static native String[] paths(long handle, String raw, boolean numeric, boolean doubleInitials, int limit);
     static native String[] emojiSuggestions(long handle, String word);
@@ -68,6 +73,10 @@ final class NativeEngine {
     static native byte[] snapshotUserBinary(long handle, long savedWords, long savedContext);
     /** Decodes KXUSR1 or UTF-8 learned words to tab-separated rows, or null on an invalid payload. */
     static native String decodeWordsToText(byte[] raw);
+    /** Well-formed learned-word rows (tab-joined), or null on an invalid payload. */
+    static native String[] wordStoreRows(byte[] raw);
+    /** Serialises tab-joined learned-word rows to the plain-text store format. */
+    static native String wordStoreText(String[] rows);
     static native boolean forget(long handle, String word);
     static native boolean setPinned(long handle, String word, boolean pinned);
     static native String convertHan(long handle, String text, boolean traditional);
@@ -82,4 +91,21 @@ final class NativeEngine {
     static native byte[] decodeCtc(int[] ids, float[] probs, int steps, boolean single);
     /** Geometric template matching and five-stroke classification in Rust. */
     static native byte[] analyzeStrokes(float[] coords, int[] strokeLens);
+
+    /** Inserts clause commas at character offsets in Rust. */
+    static native String voiceInsertCommas(String raw, int[] pauseOffsets, boolean autoPunct);
+    /** Spoken punctuation, ITN and redundant-punctuation cleanup in Rust. */
+    static native String voiceProcess(String text, boolean spokenPunctuation, boolean smartNumbers);
+    /** Appends the sentence ending and trims a trailing clause comma in Rust. */
+    static native String voiceFinishSentence(String text, boolean autoPunctuation);
+    static native String voiceNormalizeNumbers(String text);
+
+    /** HCCR preprocessing: 64x64 normalised float tensor, or null for blank/invalid input. */
+    static native float[] preprocessHandwriting(byte[] gray, int width, int height);
+
+    /** Rebuilds the native emoji search index. Rows are tab-separated catalog fields. */
+    static native boolean emojiIndexBuild(String[] items, String[] texts, String[] wechat);
+    /** Searches the native emoji index; returns glyphs in ranked order. */
+    static native String[] emojiSearch(String query, String[] favorites, String[] recent,
+                                       String[] custom, boolean includeWeChat);
 }

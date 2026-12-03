@@ -77,6 +77,7 @@ final class SettingsDataPages {
                         .setPositiveButton("恢复", (d, w) -> {
                             preferences.edit().clear().apply();
                             host.getSharedPreferences("keyboard_state", Context.MODE_PRIVATE).edit().clear().apply();
+                            KeyboardLayoutPolicy.clearAppMemory(host);
                             host.scheduleRecreate();
                         }).create()));
         content.addView(reset, new LinearLayout.LayoutParams(-1, host.dp(48)));
@@ -151,6 +152,7 @@ final class SettingsDataPages {
         for (String preferencesName : new String[]{"blocked_words", "pinyin_path_usage", "emoji", "symbol_recent", "gesture_tips"}) {
             cleared &= host.getSharedPreferences(preferencesName, Context.MODE_PRIVATE).edit().clear().commit();
         }
+        cleared &= KeyboardLayoutPolicy.clearAppMemory(host);
         QuickPhraseRepository.onDataCleared();
         host.sendBroadcast(new Intent(UserDataEvents.LOCAL_DATA_CLEARED).setPackage(host.getPackageName()),
                 UserDataEvents.INTERNAL_PERMISSION);

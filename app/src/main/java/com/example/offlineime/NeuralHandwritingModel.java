@@ -49,9 +49,11 @@ final class NeuralHandwritingModel implements AutoCloseable {
             if (Thread.currentThread().isInterrupted()) return empty(true);
             byte[] pixels = render(strokes);
             if (pixels == null) return empty(true);
+            float[] prepared = NativeEngine.preprocessHandwriting(pixels, RENDER_SIZE, RENDER_SIZE);
+            if (prepared == null || prepared.length != 64 * 64) return empty(true);
             int[] indices = new int[12];
             float[] probabilities = new float[12];
-            int count = nativeRecognize(handle, pixels, RENDER_SIZE, RENDER_SIZE, indices, probabilities);
+            int count = nativeRecognize(handle, prepared, indices, probabilities);
             if (Thread.currentThread().isInterrupted()) return empty(true);
             if (count <= 0 || count > indices.length) throw new IOException("Invalid model output");
             ArrayList<String> result = new ArrayList<>(count);
@@ -102,7 +104,7 @@ final class NeuralHandwritingModel implements AutoCloseable {
         characters = labels;
     }
 
-    /** Draw theme-independent black ink; the upstream C preprocessor crops and normalizes it. */
+    /** Draw theme-independent black ink; the Rust preprocessor crops and normalizes it. */
     private static byte[] render(List<? extends List<OfflineHandwritingRecognizer.Point>> strokes) {
         if (strokes == null || strokes.isEmpty()) return null;
         float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY;
@@ -167,7 +169,7 @@ final class NeuralHandwritingModel implements AutoCloseable {
     }
 
     private static native long nativeCreate(AssetManager assets);
-    private static native int nativeRecognize(long handle, byte[] gray, int width, int height,
+    private static native int nativeRecognize(long handle, float[] input,
                                               int[] indices, float[] probabilities);
     private static native void nativeDestroy(long handle);
 }

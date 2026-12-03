@@ -9,13 +9,15 @@ import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** Offline voice dictation panel: waveform status bar, draft banner, scrollable preview, and controls. */
+/** Offline voice dictation panel: centered hero waveform when listening, compact status bar, draft banner, and controls. */
 final class VoicePanelView extends LinearLayout {
-    /** Lightweight 7-bar audio level visualizer driven by capture RMS updates. */
+    /** Lightweight 7-bar audio level visualizer with optional pulsing halo ring. */
     public static final class WaveformView extends View {
         private static final int BAR_COUNT = 7;
         private static final float[] WEIGHTS = {0.42f, 0.72f, 0.94f, 1.0f, 0.90f, 0.68f, 0.45f};
@@ -25,11 +27,18 @@ final class VoicePanelView extends LinearLayout {
         private int activeColor = 0xff2f6fed;
         private int idleColor = 0x55888888;
         private boolean active;
+        private boolean heroMode;
+        private float smoothedLevel;
         private int tick;
 
         public WaveformView(Context context) {
             super(context);
             paint.setStyle(Paint.Style.FILL);
+        }
+
+        void setHeroMode(boolean hero) {
+            heroMode = hero;
+            invalidate();
         }
 
         void configure(int activeColor, int idleColor) {
@@ -42,6 +51,7 @@ final class VoicePanelView extends LinearLayout {
             this.active = listening;
             tick++;
             float clamped = listening ? Math.max(0f, Math.min(1f, level)) : 0f;
+            smoothedLevel = smoothedLevel * 0.65f + clamped * 0.35f;
             for (int i = 0; i < BAR_COUNT; i++) {
                 float ripple = listening
                         ? 0.82f + 0.18f * (float) Math.sin(tick * 0.65 + i * 0.95)
@@ -57,14 +67,31 @@ final class VoicePanelView extends LinearLayout {
             int width = getWidth();
             int height = getHeight();
             if (width <= 0 || height <= 0) return;
+
+            float drawW = width;
+            float drawH = height;
+            if (heroMode) {
+                float cx = width * 0.5f;
+                float cy = height * 0.5f;
+                float maxR = Math.min(width, height) * 0.48f;
+                float pulse = active ? (0.76f + 0.24f * smoothedLevel) : 0.68f;
+                paint.setColor(KeyboardTheme.withAlpha(active ? activeColor : idleColor, active ? 0x1e : 0x12));
+                canvas.drawCircle(cx, cy, maxR * pulse, paint);
+                paint.setColor(KeyboardTheme.withAlpha(active ? activeColor : idleColor, active ? 0x2e : 0x1a));
+                canvas.drawCircle(cx, cy, maxR * (0.64f + 0.16f * smoothedLevel), paint);
+                drawW = Math.min(width * 0.62f, maxR * 1.15f);
+                drawH = Math.min(height * 0.48f, maxR * 0.88f);
+            }
+
             paint.setColor(active ? activeColor : idleColor);
-            float gap = Math.max(2f, width * 0.06f);
-            float barWidth = Math.max(2f, (width - gap * (BAR_COUNT - 1)) / BAR_COUNT);
+            float gap = Math.max(2f, drawW * 0.065f);
+            float barWidth = Math.max(2.5f, (drawW - gap * (BAR_COUNT - 1)) / BAR_COUNT);
             float radius = barWidth * 0.5f;
-            float maxBarHeight = height * 0.86f;
-            float minBarHeight = Math.max(barWidth, height * 0.18f);
+            float maxBarHeight = drawH * 0.88f;
+            float minBarHeight = Math.max(barWidth, drawH * 0.20f);
             float centerY = height * 0.5f;
-            float left = (width - (barWidth * BAR_COUNT + gap * (BAR_COUNT - 1))) * 0.5f;
+            float totalW = barWidth * BAR_COUNT + gap * (BAR_COUNT - 1);
+            float left = (width - totalW) * 0.5f;
             for (int i = 0; i < BAR_COUNT; i++) {
                 float h = minBarHeight + (maxBarHeight - minBarHeight) * heights[i];
                 barRect.set(left, centerY - h * 0.5f, left + barWidth, centerY + h * 0.5f);
@@ -75,6 +102,9 @@ final class VoicePanelView extends LinearLayout {
     }
 
     private final WaveformView waveformView;
+    private final WaveformView heroWaveformView;
+    private final LinearLayout heroContainer;
+    private final TextView heroHintView;
     private final TextView statusView;
     private final TextView quickSendButton;
     private final TextView timerView;
@@ -107,31 +137,32 @@ final class VoicePanelView extends LinearLayout {
         body.setOrientation(VERTICAL);
         body.setPadding(dp(12), dp(4), dp(12), dp(4));
 
-        // Top status header: animated waveform + status text + optional send pill + recording timer.
+        // Top status header: compact waveform + status text + optional send pill + recording timer.
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
 
         waveformView = new WaveformView(context);
         waveformView.configure(theme.accent, blendColor(theme.text, theme.background, 0.65f));
-        LayoutParams waveParams = new LayoutParams(dp(42), dp(22));
+        LayoutParams waveParams = new LayoutParams(dp(40), dp(20));
         waveParams.rightMargin = dp(8);
         header.addView(waveformView, waveParams);
 
         statusView = new TextView(context);
         statusView.setTextColor(theme.accent);
         statusView.setTextSize(13);
+        statusView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         statusView.setSingleLine(true);
         statusView.setEllipsize(TextUtils.TruncateAt.END);
         statusView.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(statusView, new LayoutParams(0, -2, 1f));
 
         quickSendButton = new TextView(context);
-        quickSendButton.setTextColor(theme.accent);
+        quickSendButton.setTextColor(theme.accentForeground);
         quickSendButton.setTextSize(12);
         quickSendButton.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         quickSendButton.setPadding(dp(10), dp(4), dp(10), dp(4));
-        quickSendButton.setBackground(pillDrawable(blendColor(theme.function, theme.accent, theme.isDark ? 0.28f : 0.14f), 14));
+        quickSendButton.setBackground(pillDrawable(theme.accent, 14));
         quickSendButton.setOnClickListener(v -> callback.onKey("语音完成并发送"));
         quickSendButton.setVisibility(GONE);
         LayoutParams sendParams = new LayoutParams(-2, -2);
@@ -147,7 +178,7 @@ final class VoicePanelView extends LinearLayout {
         LayoutParams timerParams = new LayoutParams(-2, -2);
         timerParams.leftMargin = dp(8);
         header.addView(timerView, timerParams);
-        body.addView(header, new LayoutParams(-1, dp(34)));
+        body.addView(header, new LayoutParams(-1, dp(32)));
 
         // Optional in-memory draft recovery banner when prior dictation was interrupted.
         draftBanner = new LinearLayout(context);
@@ -174,18 +205,20 @@ final class VoicePanelView extends LinearLayout {
         restoreBtn.setOnClickListener(v -> callback.onKey("语音恢复草稿"));
         draftBanner.addView(restoreBtn, new LayoutParams(-2, -2));
 
-        TextView dismissBtn = new TextView(context);
-        dismissBtn.setText("×");
-        dismissBtn.setTextColor(hintTextColor);
-        dismissBtn.setTextSize(15);
-        dismissBtn.setPadding(dp(8), dp(2), dp(8), dp(2));
+        ImageView dismissBtn = new ImageView(context);
+        dismissBtn.setImageResource(R.drawable.ic_panel_close);
+        dismissBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        dismissBtn.setColorFilter(hintTextColor);
+        dismissBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
         dismissBtn.setContentDescription("清除未上屏语音草稿");
         dismissBtn.setOnClickListener(v -> callback.onKey("语音清除草稿"));
-        draftBanner.addView(dismissBtn, new LayoutParams(-2, -2));
+        draftBanner.addView(dismissBtn, new LayoutParams(dp(36), dp(36)));
 
         LayoutParams draftParams = new LayoutParams(-1, -2);
         draftParams.bottomMargin = dp(4);
         body.addView(draftBanner, draftParams);
+
+        FrameLayout stage = new FrameLayout(context);
 
         scrollView = new ScrollView(context);
         scrollView.setFillViewport(true);
@@ -196,7 +229,25 @@ final class VoicePanelView extends LinearLayout {
         previewView.setPadding(dp(6), dp(6), dp(6), dp(6));
         previewView.setContentDescription("语音识别文字预览");
         scrollView.addView(previewView, new ScrollView.LayoutParams(-1, -2));
-        body.addView(scrollView, new LayoutParams(-1, 0, 1f));
+        stage.addView(scrollView, new FrameLayout.LayoutParams(-1, -1));
+
+        heroContainer = new LinearLayout(context);
+        heroContainer.setOrientation(VERTICAL);
+        heroContainer.setGravity(Gravity.CENTER);
+        heroWaveformView = new WaveformView(context);
+        heroWaveformView.setHeroMode(true);
+        heroWaveformView.configure(theme.accent, blendColor(theme.text, theme.background, 0.62f));
+        heroContainer.addView(heroWaveformView, new LayoutParams(dp(92), dp(58)));
+        heroHintView = new TextView(context);
+        heroHintView.setTextColor(hintTextColor);
+        heroHintView.setTextSize(13.5f);
+        heroHintView.setGravity(Gravity.CENTER);
+        LayoutParams hintParams = new LayoutParams(-2, -2);
+        hintParams.topMargin = dp(6);
+        heroContainer.addView(heroHintView, hintParams);
+        stage.addView(heroContainer, new FrameLayout.LayoutParams(-1, -1));
+
+        body.addView(stage, new LayoutParams(-1, 0, 1f));
         addView(body, new LayoutParams(-1, 0, 1f));
 
         LinearLayout buttons = new KeyTouchRow(context);
@@ -206,7 +257,7 @@ final class VoicePanelView extends LinearLayout {
         backspaceButton.setContentDescription("删除语音识别末尾文字");
         pauseButton = addActionKey(buttons, "暂停", "语音暂停", 1f, theme, callback, horizontalGapDp, verticalGapDp);
         finishButton = addActionKey(buttons, "完成", "语音完成", 1.35f, theme, callback, horizontalGapDp, verticalGapDp);
-        finishButton.setEmphasized(theme);
+        finishButton.setEmphasized();
         addView(buttons, new LayoutParams(-1, bottomHeightPx > 0 ? bottomHeightPx : dp(50)));
     }
 
@@ -223,15 +274,30 @@ final class VoicePanelView extends LinearLayout {
 
         boolean hasPreview = preview != null && !preview.isEmpty();
         boolean followTail = !scrollView.canScrollVertically(1);
+        String placeholder = getContext().getString(segmentCommitMode
+                ? R.string.voice_placeholder_segment : R.string.voice_placeholder_confirm);
         if (hasPreview) {
+            boolean enteringTranscript = heroContainer.getVisibility() == VISIBLE;
+            heroContainer.setVisibility(GONE);
+            scrollView.setVisibility(VISIBLE);
+            waveformView.setVisibility(VISIBLE);
             previewView.setTextColor(normalTextColor);
             previewView.setText(preview);
+            if (enteringTranscript && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                waveformView.setAlpha(0f);
+                waveformView.animate().alpha(1f).setDuration(140L).start();
+            }
         } else {
+            heroContainer.setVisibility(VISIBLE);
+            scrollView.setVisibility(GONE);
+            waveformView.animate().cancel();
+            waveformView.setAlpha(1f);
+            waveformView.setVisibility(GONE);
+            heroHintView.setText(placeholder);
             previewView.setTextColor(hintTextColor);
-            previewView.setText(getContext().getString(segmentCommitMode
-                    ? R.string.voice_placeholder_segment : R.string.voice_placeholder_confirm));
+            previewView.setText(placeholder);
         }
-        if (followTail) {
+        if (hasPreview && followTail) {
             scrollView.post(() -> {
                 if (isAttachedToWindow()) scrollView.fullScroll(View.FOCUS_DOWN);
             });
@@ -261,6 +327,7 @@ final class VoicePanelView extends LinearLayout {
     void updateAudio(float audioLevel, long elapsedMs, boolean activeListening) {
         setKeepScreenOn(activeListening);
         waveformView.setLevel(audioLevel, activeListening);
+        heroWaveformView.setLevel(audioLevel, activeListening);
         long totalSec = Math.max(0L, elapsedMs / 1000L);
         int mins = (int) Math.min(99L, totalSec / 60L);
         int secs = (int) (totalSec % 60L);

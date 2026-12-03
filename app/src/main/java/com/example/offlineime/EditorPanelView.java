@@ -1,7 +1,7 @@
 package com.example.offlineime;
 
 import android.content.Context;
-import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -19,7 +19,6 @@ final class EditorPanelView extends LinearLayout {
     private KeyButton selectButton;
     private KeyButton copyButton;
     private KeyButton cutButton;
-    private Drawable selectBackground;
 
     public EditorPanelView(Context context) {
         this(context, KeyboardTheme.from(context, KeyboardTheme.resolveDark(context)),
@@ -37,13 +36,19 @@ final class EditorPanelView extends LinearLayout {
 
         LinearLayout directions = new LinearLayout(context);
         directions.setOrientation(VERTICAL);
+        directions.setPadding(dp(5), dp(5), dp(5), dp(5));
+        GradientDrawable dpadBg = new GradientDrawable();
+        dpadBg.setColor(KeyboardTheme.withAlpha(theme.function, theme.isDark ? 0xa0 : 0x80));
+        dpadBg.setCornerRadius(dp(16));
+        dpadBg.setStroke(Math.max(1, dp(1)), theme.keyBorder);
+        directions.setBackground(dpadBg);
         directions.setContentDescription("方向键控制区");
         addEditorRow(directions, new String[]{"", "↑", ""});
         addEditorRow(directions, new String[]{"←", "光标", "→"});
         addEditorRow(directions, new String[]{"", "↓", ""});
-        int directionGap = 1;
+        int directionGap = 2;
         DirectionPad directionPad = new DirectionPad(context, directions,
-                dp(3 * (54 + 2 * directionGap)));
+                dp(3 * (54 + 2 * directionGap) + 10));
         addView(directionPad, new LayoutParams(0, -1, 0.42f));
 
         LinearLayout actions = new LinearLayout(context);
@@ -53,7 +58,7 @@ final class EditorPanelView extends LinearLayout {
         addEditorRow(actions, new String[]{"复制", "剪切", "退格"});
         addEditorRow(actions, new String[]{"撤销", "重做", "更多"});
         LayoutParams actionsParams = new LayoutParams(0, -1, 0.58f);
-        actionsParams.leftMargin = dp(UiTokens.SPACE_XS);
+        actionsParams.leftMargin = dp(UiTokens.SPACE_SM);
         addView(actions, actionsParams);
     }
 
@@ -65,11 +70,8 @@ final class EditorPanelView extends LinearLayout {
         if (selectButton == null) return;
         if (selectButton.isSelected() != selecting) {
             AccessibilitySupport.selected(selectButton, selecting);
-            if (selecting) selectButton.setEmphasized(theme);
-            else {
-                selectButton.setBackground(selectBackground);
-                selectButton.setTextColor(theme.text);
-            }
+            if (selecting) selectButton.setEmphasized();
+            else selectButton.clearEmphasized();
         }
         selectButton.setContentDescription(selecting ? "选择模式已开启，点击退出" : "开启选择模式");
         if (copyButton != null) {
@@ -97,7 +99,9 @@ final class EditorPanelView extends LinearLayout {
                 title.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
                 row.addView(title, new LayoutParams(0, -1, 1f));
             } else {
-                KeyButton button = new KeyButton(getContext(), label, false, theme);
+                boolean secondaryAction = "退格".equals(label) || "更多".equals(label)
+                        || "撤销".equals(label) || "重做".equals(label);
+                KeyButton button = new KeyButton(getContext(), label, secondaryAction, theme);
                 boolean direction = "↑".equals(label) || "↓".equals(label)
                         || "←".equals(label) || "→".equals(label);
                 if (direction) button.setText("");
@@ -108,14 +112,13 @@ final class EditorPanelView extends LinearLayout {
                 if ("←".equals(label) || "→".equals(label)) button.setRepeatAction();
                 if ("选择".equals(label)) {
                     selectButton = button;
-                    selectBackground = button.getBackground();
                 } else if ("复制".equals(label)) {
                     copyButton = button;
                 } else if ("剪切".equals(label)) {
                     cutButton = button;
                 }
                 LayoutParams params = new LayoutParams(0, -1, 1f);
-                params.setMargins(dp(1), dp(1), dp(1), dp(1));
+                params.setMargins(dp(2), dp(2), dp(2), dp(2));
                 row.addView(button, params);
             }
         }

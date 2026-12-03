@@ -21,6 +21,7 @@ final class SettingsNavigator {
     private final ScrollView scroll;
     private final FrameLayout pageHost;
     private final LinearLayout home;
+    private final View toolbar;
     private final TextView title;
     private final View offlineBadge;
     private final boolean twoPane;
@@ -32,14 +33,16 @@ final class SettingsNavigator {
     private int pendingScroll;
 
     SettingsNavigator(SettingsActivity activity, ScrollView scroll, FrameLayout pageHost,
-                      LinearLayout home, TextView title, View offlineBadge, boolean twoPane) {
+                      LinearLayout home, View toolbar, TextView title, View offlineBadge, boolean twoPane) {
         this.activity = activity;
         this.scroll = scroll;
         this.pageHost = pageHost;
         this.home = home;
+        this.toolbar = toolbar;
         this.title = title;
         this.offlineBadge = offlineBadge;
         this.twoPane = twoPane;
+        toolbar.setVisibility(twoPane ? View.VISIBLE : View.GONE);
     }
 
     void open(SettingsSections next) {
@@ -64,6 +67,7 @@ final class SettingsNavigator {
         if (!twoPane) home.setVisibility(View.GONE);
         pageHost.addView(details, new FrameLayout.LayoutParams(-1, -2));
         title.setText(next.title);
+        toolbar.setVisibility(View.VISIBLE);
         if (!twoPane) offlineBadge.setVisibility(View.GONE);
         scrollToAfterLayout(y);
         if (!twoPane && Build.VERSION.SDK_INT >= 33) {
@@ -83,6 +87,7 @@ final class SettingsNavigator {
         details = null;
         section = null;
         home.setVisibility(View.VISIBLE);
+        toolbar.setVisibility(View.GONE);
         title.setText(R.string.settings_title);
         offlineBadge.setVisibility(View.VISIBLE);
         scrollToAfterLayout(homeScroll);

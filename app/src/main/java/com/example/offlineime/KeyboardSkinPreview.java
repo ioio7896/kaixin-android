@@ -2,34 +2,47 @@ package com.example.offlineime;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.text.TextPaint;
-import android.text.TextUtils;
+import android.util.SparseArray;
 import android.view.View;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Miniature keyboard for skin, input, layout and sizing previews. */
 final class KeyboardSkinPreview extends View {
-    private static final String[][] QWERTY = {
-            {"Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"},
-            {"A", "S", "D", "F", "G", "H", "J", "K", "L"},
-            {"123", "空格", "↵"}
-    };
-    private static final String[][] NINE_KEYS = {
-            {"ABC", "DEF", "GHI"}, {"JKL", "MNO", "PQRS"}, {"TUV", "WXYZ", "空格"}
-    };
+    private static final String[] QWERTY = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+    private static final String[] NINE_CONTROLS = {"⌫", "重输", "分隔"};
+    private static final String[] BOTTOM = {"符号", "123", "空格", "中/英", "发送"};
+    private static final float[] BOTTOM_FRACTIONS = {0.12f, 0.14f, 0.46f, 0.12f, 0.16f};
+    private static final String[] WORDS = {"你好", "开心", "输入", "汉字", "你", "好", "拟好", "您好", "李好"};
+    private static final String[] TRADITIONAL_WORDS = {"你好", "開心", "輸入", "漢字", "你", "好", "擬好", "您好", "李好"};
 
     private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final Path clipPath = new Path();
+    private final RectF cardRect = new RectF();
+    private final Rect wallpaperBounds = new Rect();
+    private final Rect wallpaperSource = new Rect();
+    private final Rect glyphBounds = new Rect();
+    private final SparseArray<Drawable> icons = new SparseArray<>();
     private KeyboardTheme theme;
+    private KeyCapDrawable letterFace, functionFace, spaceFace, actionFace;
     private CandidateTextStyle candidateStyle;
     private float keyFont, keyGap, keyRadius;
-    private int heightDp;
-    private boolean nine, traditional, showNineNumbers, showToolbar, showMode, showComposing;
+    private int heightDp, customBgDim;
+    private boolean nine, traditional, showNineNumbers, showToolbar, showMode, showComposing, showNumberRow;
     private boolean layoutOptions, inputOptions, previewsHeight, previewLandscape;
-    private String code, toolbar = "";
+    private String code;
+    private List<String> toolbar = Collections.emptyList();
     private int candidateCount;
 
     KeyboardSkinPreview(Context context) {
@@ -38,7 +51,7 @@ final class KeyboardSkinPreview extends View {
 
     KeyboardSkinPreview(Context context, KeyboardTheme theme) {
         super(context);
-        this.theme = theme;
+        setTheme(theme);
         previewLandscape = KeyboardPlacement.landscape(context);
         update(null, 0);
     }
@@ -55,8 +68,21 @@ final class KeyboardSkinPreview extends View {
     }
 
     void refresh(String key, int value) {
-        theme = KeyboardTheme.from(getContext(), false);
+        setTheme(KeyboardTheme.from(getContext(), false));
         update(key, value);
+    }
+
+    private void setTheme(KeyboardTheme theme) {
+        this.theme = theme;
+        float scale = dp(0.70f);
+        letterFace = new KeyCapDrawable(theme, scale);
+        letterFace.setNormalStyle(false, false);
+        functionFace = new KeyCapDrawable(theme, scale);
+        functionFace.setNormalStyle(true, false);
+        spaceFace = new KeyCapDrawable(theme, scale);
+        spaceFace.setNormalStyle(false, true);
+        actionFace = new KeyCapDrawable(theme, scale);
+        actionFace.setAccentStyle();
     }
 
     private void update(String key, int value) {
@@ -67,6 +93,12 @@ final class KeyboardSkinPreview extends View {
         keyFont = SettingsRepository.integer(values, "key_font", (int) theme.font);
         keyRadius = SettingsRepository.integer(values, "key_radius", (int) theme.radius);
         keyGap = SettingsRepository.integer(values, "key_gap", (int) theme.gap);
+        customBgDim = KeyboardBackgroundStore.clampDimPercent(SettingsRepository.integer(values,
+                KeyboardBackgroundStore.PREF_DIM, theme.customBgDim));
+        letterFace.setRadius(keyRadius);
+        functionFace.setRadius(keyRadius);
+        spaceFace.setRadius(keyRadius);
+        actionFace.setRadius(keyRadius);
         if ("key_height_landscape".equals(key)) previewLandscape = true;
         else if ("key_height".equals(key)) previewLandscape = false;
         boolean tablet = getResources().getConfiguration().smallestScreenWidthDp >= 600;
@@ -76,23 +108,14 @@ final class KeyboardSkinPreview extends View {
         nine = "nine".equals(SettingsRepository.string(values, "default_layout", "qwerty"));
         traditional = "traditional".equals(SettingsRepository.string(values, "output_script", "simplified"));
         showNineNumbers = !"letters".equals(SettingsRepository.string(values, "nine_key_labels", "letters_numbers"));
-        showToolbar = layoutOptions && SettingsRepository.bool(values, "toolbar", true);
-        showMode = layoutOptions && SettingsRepository.bool(values, "show_mode", true);
-        showComposing = inputOptions || (layoutOptions && SettingsRepository.bool(values, "show_composing", true));
+        showNumberRow = !nine && SettingsRepository.bool(values, "qwerty_number_row", false);
+        showToolbar = !inputOptions && SettingsRepository.bool(values, "toolbar", true);
+        showMode = SettingsRepository.bool(values, "show_mode", true);
+        showComposing = inputOptions || layoutOptions && SettingsRepository.bool(values, "show_composing", true);
         code = nine ? "64426" : "xiaohe".equals(SettingsRepository.string(values, "pinyin_scheme", "full"))
                 ? "nihk" : "ni hao";
         candidateCount = CandidatePaging.pageSize(SettingsRepository.integer(values, "candidate_count", 6));
-        if (showToolbar) {
-            StringBuilder labels = new StringBuilder();
-            for (int i = 0; i < ToolbarConfig.DEFAULTS.length; i++) {
-                String item = ToolbarConfig.normalize(SettingsRepository.string(values, "toolbar_item_" + i,
-                        ToolbarConfig.DEFAULTS[i]), i);
-                if (item.isEmpty()) continue;
-                if (labels.length() > 0) labels.append("  ·  ");
-                labels.append(item);
-            }
-            toolbar = labels.toString();
-        }
+        toolbar = showToolbar ? ToolbarConfig.actions(preferences) : Collections.emptyList();
         if (previewsHeight) {
             setContentDescription(getContext().getString(previewLandscape
                     ? R.string.settings_keyboard_preview_landscape : R.string.settings_keyboard_preview_portrait, heightDp));
@@ -111,47 +134,97 @@ final class KeyboardSkinPreview extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float padding = dp(6);
+        float padding = dp(5);
         float width = getWidth() - 2 * padding;
-        float header = dp(Math.max(20, Math.min(38, candidateStyle.barHeight(getContext()) * 0.5f)));
-        float top = padding;
-        if (width <= 0) return;
-        paint.setColor(theme.background);
-        canvas.drawRoundRect(0, 0, getWidth(), getHeight(), dp(10), dp(10), paint);
-        if (showToolbar) {
-            paint.setTextSize(dp(12));
-            paint.setTypeface(Typeface.DEFAULT);
-            paint.setColor(theme.text);
-            paint.setTextAlign(Paint.Align.LEFT);
-            canvas.drawText(TextUtils.ellipsize(toolbar, paint, width - dp(4),
-                    TextUtils.TruncateAt.END).toString(), padding + dp(4), baseline(top, dp(21)), paint);
-            top += dp(21);
+        if (width <= 0 || getHeight() <= 2 * padding) return;
+        float header = Math.min(dp(Math.max(16, candidateStyle.barHeight(getContext()) * 0.43f)),
+                getHeight() * 0.19f);
+
+        cardRect.set(0, 0, getWidth(), getHeight());
+        clipPath.rewind();
+        clipPath.addRoundRect(cardRect, dp(10), dp(10), Path.Direction.CW);
+        int save = canvas.save();
+        canvas.clipPath(clipPath);
+        Bitmap wallpaper = theme.hasCustomBackground ? KeyboardBackgroundStore.load(getContext()) : null;
+        if (wallpaper != null) {
+            wallpaperBounds.set(0, 0, getWidth(), getHeight());
+            KeyboardBackgroundStore.drawCenterCrop(canvas, wallpaper, wallpaperBounds,
+                    theme.background, customBgDim, paint, wallpaperSource);
+        } else {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(theme.background);
+            canvas.drawRect(cardRect, paint);
         }
-        if (showMode || showComposing) {
-            paint.setTextSize(dp(11));
-            paint.setTypeface(Typeface.DEFAULT);
-            paint.setColor(theme.text);
-            paint.setTextAlign(Paint.Align.LEFT);
-            String mode = showMode ? getContext().getString(nine
-                    ? R.string.settings_keyboard_mode_nine : R.string.settings_keyboard_mode_qwerty) : "";
-            canvas.drawText(mode + (showMode && showComposing ? "  ·  " : "") + (showComposing ? code : ""),
-                    padding + dp(4), baseline(top, dp(16)), paint);
-            top += dp(16);
+        paint.setColor(theme.topDivider);
+        canvas.drawRect(0, 0, getWidth(), Math.max(1f, dp(0.75f)), paint);
+
+        float top = padding;
+        if (showToolbar) {
+            float height = Math.min(dp(20), getHeight() * 0.16f);
+            drawToolbar(canvas, padding, top, width, height);
+            top += height;
         }
         drawCandidates(canvas, padding, top, header, width);
         top += header;
-        float rowHeight = (getHeight() - padding - top) / 3;
-        if (rowHeight <= 0) return;
-        drawKeys(canvas, padding, top, width, rowHeight);
+        float rowHeight = (getHeight() - padding - top) / (showNumberRow ? 5f : 4f);
+        if (rowHeight >= 2f) {
+            if (nine) drawNineKeys(canvas, padding, top, width, rowHeight);
+            else drawQwerty(canvas, padding, top, width, rowHeight);
+            drawBottomRow(canvas, padding, getHeight() - padding - rowHeight, width, rowHeight);
+        }
+        canvas.restoreToCount(save);
+    }
+
+    private void drawToolbar(Canvas canvas, float left, float top, float width, float height) {
+        float cell = width / (toolbar.size() + 1);
+        float iconSize = Math.min(cell * 0.60f, height * 0.86f);
+        float y = top + height / 2f;
+        for (int i = 0; i < toolbar.size(); i++) {
+            String action = toolbar.get(i);
+            float x = left + (i + 0.5f) * cell;
+            if (showMode && "键盘布局".equals(action)) {
+                float halfWidth = Math.min(cell * 0.42f, dp(12));
+                paint.setColor(theme.candidateChipBackground);
+                canvas.drawRoundRect(x - halfWidth, top, x + halfWidth, top + height, dp(4), dp(4), paint);
+                paint.setTypeface(theme.keyTypeface());
+                String mode = getContext().getString(nine ? R.string.settings_keyboard_mode_nine
+                        : R.string.settings_keyboard_mode_qwerty);
+                drawLabel(canvas, mode, x, top, halfWidth * 1.7f, height,
+                        theme.candidateChipText, height * 0.56f);
+            } else {
+                drawIcon(canvas, ToolbarConfig.icon(action), x, y, iconSize, theme.toolbarIcon);
+            }
+        }
+        float downX = left + width - cell / 2f;
+        if (!toolbar.isEmpty()) {
+            paint.setColor(theme.topDivider);
+            canvas.drawRect(downX - cell / 2f, top + height * 0.2f,
+                    downX - cell / 2f + Math.max(1f, dp(0.5f)), top + height * 0.8f, paint);
+        }
+        drawIcon(canvas, R.drawable.ic_toolbar_hide, downX, y, iconSize, theme.toolbarIcon);
     }
 
     private void drawCandidates(Canvas canvas, float left, float top, float height, float width) {
-        String[] words = traditional ? new String[]{"你好", "開心", "輸入", "漢字", "你", "好", "擬好", "您好", "李好"}
-                : new String[]{"你好", "开心", "输入", "汉字", "你", "好", "拟好", "您好", "李好"};
-        paint.setTextAlign(Paint.Align.LEFT);
-        paint.setTextSize(Math.min(candidateStyle.textPx(getContext(), false) * 0.68f, height * 0.65f));
+        String[] words = traditional ? TRADITIONAL_WORDS : WORDS;
         float end = left + width;
-        float gap = dp(candidateStyle.barPaddingDp * 0.55f);
+        float textSize = Math.min(candidateStyle.textPx(getContext(), false) * 0.64f, height * 0.62f);
+        if (showComposing) {
+            paint.setTypeface(Typeface.DEFAULT);
+            paint.setTextSize(textSize * 0.8f);
+            float chipWidth = Math.min(width * 0.32f, paint.measureText(code) + dp(8));
+            paint.setColor(theme.candidateChipBackground);
+            canvas.drawRoundRect(left, top + dp(2), left + chipWidth, top + height - dp(2), dp(5), dp(5), paint);
+            drawLabel(canvas, code, left + chipWidth / 2f, top, chipWidth - dp(4), height,
+                    theme.candidateChipText, textSize * 0.8f);
+            left += chipWidth + dp(3);
+        }
+        float iconSize = Math.min(dp(14), height * 0.75f);
+        drawIcon(canvas, R.drawable.ic_candidate_expand, end - iconSize / 2f, top + height / 2f,
+                iconSize, theme.toolbarIcon);
+        end -= iconSize + dp(2);
+        paint.setTextAlign(Paint.Align.LEFT);
+        paint.setTextSize(textSize);
+        float gap = dp(candidateStyle.barPaddingDp * 0.46f);
         int limit = inputOptions ? Math.min(candidateCount, words.length) : 4;
         for (int i = 0; i < limit; i++) {
             boolean first = i == 0;
@@ -160,44 +233,142 @@ final class KeyboardSkinPreview extends View {
             float numberWidth = paint.measureText(number) * CandidateTextStyle.NUMBER_SCALE;
             float cellWidth = numberWidth + paint.measureText(words[i]) + gap * 2;
             if (left + cellWidth > end) break;
-            paint.setColor(theme.candidateForeground(first && candidateStyle.accentFirst(false), false));
+            boolean accented = first && candidateStyle.accentFirst(false);
+            if (accented) {
+                paint.setColor(theme.candidateHighlight);
+                canvas.drawRoundRect(left + dp(1), top + dp(1), left + cellWidth - dp(1),
+                        top + height - dp(1), dp(5), dp(5), paint);
+            }
+            paint.setColor(theme.candidateForeground(accented, false));
             float baseline = baseline(top, height);
             if (!number.isEmpty()) {
-                float size = paint.getTextSize();
-                paint.setTextSize(size * CandidateTextStyle.NUMBER_SCALE);
+                paint.setTextSize(textSize * CandidateTextStyle.NUMBER_SCALE);
                 canvas.drawText(number, left + gap, baseline, paint);
-                paint.setTextSize(size);
+                paint.setTextSize(textSize);
             }
             canvas.drawText(words[i], left + gap + numberWidth, baseline, paint);
             left += cellWidth;
         }
     }
 
-    private void drawKeys(Canvas canvas, float padding, float top, float width, float rowHeight) {
-        paint.setTypeface(Typeface.DEFAULT);
-        paint.setTextAlign(Paint.Align.CENTER);
-        float gap = Math.min(dp(keyGap), rowHeight / 8);
-        String[][] rows = nine ? NINE_KEYS : QWERTY;
-        for (int row = 0; row < rows.length; row++) {
-            boolean bottom = !nine && row == 2;
-            float units = bottom ? 5 : rows[row].length;
-            float left = padding;
-            for (int column = 0; column < rows[row].length; column++) {
-                float cellWidth = width * (bottom && column == 1 ? 3 : 1) / units;
-                boolean enter = bottom && column == 2;
-                float radius = Math.min(dp(keyRadius), Math.min(cellWidth, rowHeight) / 4);
-                paint.setColor(enter ? theme.emphasizedBackground() : bottom && column == 0 ? theme.function : theme.key);
-                canvas.drawRoundRect(left + gap, top + gap, left + cellWidth - gap,
-                        top + rowHeight - gap, radius, radius, paint);
-                paint.setColor(enter ? theme.accent : theme.text);
-                paint.setTextSize(Math.min(dp(keyFont * 0.7f), Math.min(rowHeight * 0.55f, cellWidth * 0.46f)));
-                String label = rows[row][column];
-                if (nine && showNineNumbers && !(row == 2 && column == 2)) label += " " + (row * 3 + column + 2);
-                canvas.drawText(label, left + cellWidth / 2, baseline(top, rowHeight), paint);
-                left += cellWidth;
-            }
+    private void drawQwerty(Canvas canvas, float left, float top, float width, float rowHeight) {
+        float cell = width / 10f;
+        if (showNumberRow) {
+            drawLetterRow(canvas, "1234567890", left, top, cell, rowHeight);
             top += rowHeight;
         }
+        drawLetterRow(canvas, QWERTY[0], left, top, cell, rowHeight);
+        drawLetterRow(canvas, QWERTY[1], left + cell / 2f, top + rowHeight, cell, rowHeight);
+        float third = top + 2f * rowHeight;
+        drawKey(canvas, "⇧", "", left, third, cell * 1.5f, rowHeight, functionFace);
+        drawLetterRow(canvas, QWERTY[2], left + cell * 1.5f, third, cell, rowHeight);
+        drawKey(canvas, "⌫", "", left + cell * 8.5f, third, cell * 1.5f, rowHeight, functionFace);
+    }
+
+    private void drawLetterRow(Canvas canvas, String letters, float left, float top, float cell, float rowHeight) {
+        for (int i = 0; i < letters.length(); i++) {
+            drawKey(canvas, letters.substring(i, i + 1), "", left + i * cell, top, cell, rowHeight, letterFace);
+        }
+    }
+
+    private void drawNineKeys(Canvas canvas, float left, float top, float width, float rowHeight) {
+        float side = width * 0.15f;
+        float cell = (width - 2 * side) / 3f;
+        float railInset = dp(1.5f);
+        float railTop = top + railInset;
+        float slotHeight = (3 * rowHeight - 2 * railInset) / 4f;
+        paint.setColor(theme.functionSurface);
+        canvas.drawRoundRect(left + railInset, railTop, left + side - railInset,
+                railTop + slotHeight * 4f, dp(4), dp(4), paint);
+        for (int slot = 0; slot < 4; slot++) {
+            float slotTop = railTop + slot * slotHeight;
+            if (slot > 0) {
+                paint.setColor(theme.topDivider);
+                canvas.drawRect(left + dp(3), slotTop, left + side - dp(3), slotTop + 1f, paint);
+            }
+            String symbol = KeyboardView.NINE_IDLE_SYMBOLS[slot];
+            paint.setTypeface(theme.keyTypeface());
+            paint.setTextSize(Math.min(dp(12), slotHeight * 0.65f));
+            paint.setTextAlign(Paint.Align.LEFT);
+            paint.setColor(theme.keyForeground(true, false));
+            paint.getTextBounds(symbol, 0, symbol.length(), glyphBounds);
+            canvas.drawText(symbol, left + (side - glyphBounds.width()) / 2f - glyphBounds.left,
+                    slotTop + (slotHeight + glyphBounds.height()) / 2f - glyphBounds.bottom, paint);
+        }
+        for (int row = 0; row < KeyboardView.NINE_KEY_LABELS.length; row++) {
+            float y = top + rowHeight * row;
+            for (int column = 0; column < 3; column++) {
+                String label = KeyboardView.NINE_KEY_LABELS[row][column];
+                int split = label.indexOf('\n');
+                drawKey(canvas, label.substring(split + 1), showNineNumbers ? label.substring(0, split) : "",
+                        left + side + cell * column, y, cell, rowHeight, letterFace);
+            }
+            drawKey(canvas, NINE_CONTROLS[row], "", left + width - side, y, side, rowHeight, functionFace);
+        }
+    }
+
+    private void drawBottomRow(Canvas canvas, float left, float top, float width, float height) {
+        for (int i = 0; i < BOTTOM.length; i++) {
+            float cell = width * BOTTOM_FRACTIONS[i];
+            KeyCapDrawable face = i == 2 ? spaceFace : i == BOTTOM.length - 1 ? actionFace : functionFace;
+            drawKey(canvas, BOTTOM[i], "", left, top, cell, height, face);
+            left += cell;
+        }
+    }
+
+    private void drawKey(Canvas canvas, String label, String hint, float left, float top,
+                         float width, float height, KeyCapDrawable face) {
+        float gapX = Math.min(dp(keyGap * (nine ? 0.6f : 0.48f)), width * 0.18f);
+        float gapY = Math.min(dp(keyGap * (nine ? 0.6f : 0.75f)), height * 0.16f);
+        face.setBounds(Math.round(left + gapX), Math.round(top + gapY),
+                Math.round(left + width - gapX), Math.round(top + height - gapY));
+        face.draw(canvas);
+        int color = face == actionFace ? theme.accentForeground
+                : theme.keyForeground(face == functionFace, face == spaceFace);
+        float textY = top + face.faceOffset(false);
+        float glyphHeight = height - 2 * gapY;
+        float maxWidth = Math.max(0f, width - 2 * gapX - dp(2));
+        float x = left + width / 2f;
+        int icon = "⌫".equals(label) ? R.drawable.ic_key_backspace : "⇧".equals(label) ? R.drawable.ic_key_shift : 0;
+        if (icon != 0) {
+            drawIcon(canvas, icon, x, textY + height / 2f, Math.min(glyphHeight * 0.74f, maxWidth), color);
+            return;
+        }
+        float textSize = Math.min(dp(keyFont * 0.58f), glyphHeight * 0.58f);
+        paint.setTypeface(theme.keyTypeface());
+        if (hint.isEmpty() || glyphHeight < dp(12)) {
+            drawLabel(canvas, label, x, textY, maxWidth, height, color, textSize);
+        } else {
+            drawLabel(canvas, hint, x, textY, maxWidth, height * 0.44f,
+                    KeyboardTheme.withAlpha(color, 0x80), textSize * 0.66f);
+            drawLabel(canvas, label, x, textY + height * 0.34f, maxWidth, height * 0.60f, color, textSize);
+        }
+    }
+
+    private void drawLabel(Canvas canvas, String label, float x, float y, float maxWidth,
+                           float height, int color, float textSize) {
+        if (maxWidth <= 0 || textSize <= 0) return;
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(textSize);
+        float width = paint.measureText(label);
+        if (width > maxWidth) paint.setTextSize(textSize * maxWidth / width);
+        paint.setColor(color);
+        canvas.drawText(label, x, baseline(y, height), paint);
+    }
+
+    private void drawIcon(Canvas canvas, int resource, float x, float y, float size, int color) {
+        if (size <= 0) return;
+        Drawable icon = icons.get(resource);
+        if (icon == null) {
+            icon = getContext().getDrawable(resource);
+            if (icon == null) return;
+            icon = icon.mutate();
+            icons.put(resource, icon);
+        }
+        float half = size * 0.5f;
+        icon.setTint(color);
+        icon.setBounds(Math.round(x - half), Math.round(y - half), Math.round(x + half), Math.round(y + half));
+        icon.draw(canvas);
     }
 
     private float baseline(float top, float height) {

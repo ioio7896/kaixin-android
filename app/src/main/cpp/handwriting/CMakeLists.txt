@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 get_filename_component(PROJECT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../.." ABSOLUTE)
 set(ncnn_DIR "${PROJECT_ROOT}/third_party/ncnn/ncnn-20260526-android/${ANDROID_ABI}/lib/cmake/ncnn")
 find_package(ncnn REQUIRED CONFIG)
-add_library(offline_handwriting SHARED handwriting_jni.cpp preprocess.c)
+add_library(offline_handwriting SHARED handwriting_jni.cpp)
 # Build the speech recognizer into the same library as handwriting so both
 # features share the existing statically linked ncnn runtime.
 set(SHERPA_ROOT "${PROJECT_ROOT}/third_party/sherpa-ncnn")

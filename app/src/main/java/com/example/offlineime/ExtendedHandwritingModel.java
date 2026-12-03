@@ -95,7 +95,7 @@ final class ExtendedHandwritingModel implements AutoCloseable {
         try {
             NativeEngine.setCtcAllowed(allowedMask);
         } catch (LinkageError ignored) {
-            // Pure-Java CTC fallback handles decoding when the Rust library is absent.
+            // Decoding is native-only; without the mask the model simply yields no candidates.
         }
         handle = nativeCreate(assets);
         if (handle == 0) throw new IOException("Unable to load extended model");

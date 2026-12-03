@@ -35,7 +35,7 @@ final class RoundedCardPopup {
     private View selectedRow;
 
     static RoundedCardPopup settings(Context context, String title) {
-        UiTokens.Palette p = UiTokens.palette(context);
+        UiTokens.Palette p = UiTokens.settingsPalette(context);
         return new RoundedCardPopup(context, title, p.surface, p.textPrimary, p.textSecondary,
                 p.divider, p.accent, p.accentSoft, p.danger);
     }
@@ -45,7 +45,9 @@ final class RoundedCardPopup {
         android.view.Window window = dialog.getWindow();
         if (window == null) return;
         Context context = dialog.getContext();
-        UiTokens.Palette palette = UiTokens.palette(context);
+        Activity owner = activityFor(context);
+        UiTokens.Palette palette = owner instanceof SettingsActivity || owner instanceof CustomWordManagerActivity
+                ? UiTokens.settingsPalette(context) : UiTokens.palette(context);
         float density = context.getResources().getDisplayMetrics().density;
         GradientDrawable background = new GradientDrawable();
         background.setColor(palette.surface);
@@ -261,19 +263,20 @@ final class RoundedCardPopup {
 
     private View popupHost(View target) {
         if (target == null) return null;
-        Context hostContext = context;
+        Activity activity = activityFor(context);
+        if (activity == null) return target;
+        return activity.isFinishing() || activity.isDestroyed() ? null : activity.getWindow().getDecorView();
+    }
+
+    private static Activity activityFor(Context hostContext) {
         while (hostContext != null) {
-            if (hostContext instanceof Activity) {
-                Activity activity = (Activity) hostContext;
-                if (activity.isFinishing() || activity.isDestroyed()) return null;
-                return activity.getWindow().getDecorView();
-            }
+            if (hostContext instanceof Activity) return (Activity) hostContext;
             if (!(hostContext instanceof ContextWrapper)) break;
             Context base = ((ContextWrapper) hostContext).getBaseContext();
             if (base == hostContext) break;
             hostContext = base;
         }
-        return target;
+        return null;
     }
 
     private void notifyDismissed() {

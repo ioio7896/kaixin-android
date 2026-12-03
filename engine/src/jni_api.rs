@@ -2,12 +2,14 @@
 //! Every call catches panics and returns an empty value instead.
 
 use crate::dict::Backing;
+use crate::emoji;
 use crate::engine::{self, Engine, Request};
 use crate::handwriting;
 use crate::syllable::{Syllables, STANDARD};
 use crate::user::decode_words_to_text;
+use crate::voice;
 use jni::objects::{JByteArray, JClass, JFloatArray, JIntArray, JObject, JObjectArray, JString};
-use jni::sys::{jboolean, jbyteArray, jint, jlong, jlongArray, jobjectArray, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jbyteArray, jfloatArray, jint, jlong, jlongArray, jobjectArray, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{OnceLock, RwLock};
@@ -102,6 +104,11 @@ fn ctc_allowed_table() -> &'static RwLock<Vec<u8>> {
     ALLOWED.get_or_init(|| RwLock::new(Vec::new()))
 }
 
+fn emoji_index() -> &'static RwLock<Option<emoji::Index>> {
+    static INDEX: OnceLock<RwLock<Option<emoji::Index>>> = OnceLock::new();
+    INDEX.get_or_init(|| RwLock::new(None))
+}
+
 #[cfg(unix)]
 fn map_fd(fd: i32, offset: u64, len: usize) -> Result<memmap2::Mmap, String> {
     use std::os::fd::BorrowedFd;
@@ -172,19 +179,57 @@ pub extern "system" fn Java_com_example_offlineime_NativeEngine_standardSyllable
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_encodeShuangpin(
+    mut env: JNIEnv, _class: JClass, syllable: JString,
+) -> jstring {
+    let syllable = text(&mut env, &syllable);
+    new_string(&mut env, &crate::shuangpin::encode(&syllable).unwrap_or_default())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_shuangpinChoices(
+    mut env: JNIEnv, _class: JClass, keys: JString,
+) -> jobjectArray {
+    let keys = text(&mut env, &keys);
+    string_array(&mut env, crate::shuangpin::choices(&keys).into_iter().map(Some))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_decodeShuangpin(
+    mut env: JNIEnv, _class: JClass, raw: JString, locks: JString, spans: JIntArray,
+) -> jobjectArray {
+    let raw = text(&mut env, &raw);
+    let locks = text(&mut env, &locks);
+    guard(std::ptr::null_mut(), || {
+        let Some((rows, offsets)) = crate::shuangpin::decode(&raw, &locks) else {
+            return strings(&mut env, &[]);
+        };
+        if !offsets.is_empty() && env.set_int_array_region(&spans, 0, &offsets).is_err() {
+            return std::ptr::null_mut();
+        }
+        strings(&mut env, &rows)
+    })
+}
+
+#[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_com_example_offlineime_NativeEngine_query(
     mut env: JNIEnv, _class: JClass, handle: jlong, mode: jint, raw: JString, constraint: JString,
-    prev2: JString, prev: JString, flags: jint, limit: jint, touches: JObjectArray, cancel_gen: jlong,
+    prev2: JString, prev: JString, flags: jint, limit: jint, touches: JIntArray, creation_strokes: JString, cancel_gen: jlong,
 ) -> jbyteArray {
     let raw = text(&mut env, &raw);
     let constraint = text(&mut env, &constraint);
     let prev2 = text(&mut env, &prev2);
     let prev = text(&mut env, &prev);
-    let touch_corrections: Vec<(String, i32)> = read_strings(&mut env, &touches).iter().filter_map(|row| {
-        let (penalty, code) = row.split_once(':')?;
-        Some((code.to_string(), penalty.parse().ok()?))
-    }).collect();
+    let creation_strokes = text(&mut env, &creation_strokes);
+    let mut touch_corrections = Vec::new();
+    if !touches.is_null() {
+        let Ok(len) = env.get_array_length(&touches) else { return std::ptr::null_mut() };
+        touch_corrections.resize(len as usize, 0);
+        if env.get_int_array_region(&touches, 0, &mut touch_corrections).is_err() {
+            return std::ptr::null_mut();
+        }
+    }
     let rows = guard(None, || {
         let engine = unsafe { engine_ref(handle) }?;
         let cancel = engine.cancellation(cancel_gen.max(0) as u64);
@@ -197,6 +242,7 @@ pub extern "system" fn Java_com_example_offlineime_NativeEngine_query(
             flags: flags as u32,
             limit: limit.max(1) as usize,
             touch_corrections: &touch_corrections,
+            creation_strokes: &creation_strokes,
         };
         let (candidates, may_have_more) = engine.query_cancellable(&request, &cancel).ok()?;
         cancel.check().ok()?;
@@ -455,6 +501,28 @@ pub extern "system" fn Java_com_example_offlineime_NativeEngine_decodeWordsToTex
     text_out.as_deref().map(|text| new_string(&mut env, text)).unwrap_or(std::ptr::null_mut())
 }
 
+/// Well-formed learned-word rows (tab-joined), or null when the store is invalid.
+#[no_mangle]
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_wordStoreRows(
+    mut env: JNIEnv, _class: JClass, raw: JByteArray,
+) -> jobjectArray {
+    let rows = guard(None, || crate::user::word_store_rows(&read_bytes(&env, &raw)?));
+    match rows {
+        Some(values) => strings(&mut env, &values),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Serialises tab-joined learned-word rows to the plain-text store format.
+#[no_mangle]
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_wordStoreText(
+    mut env: JNIEnv, _class: JClass, rows: JObjectArray,
+) -> jstring {
+    let rows = read_strings(&mut env, &rows);
+    let text_out = guard(String::new(), || crate::user::word_store_text(&rows));
+    new_string(&mut env, &text_out)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_example_offlineime_NativeEngine_forget(
     mut env: JNIEnv, _class: JClass, handle: jlong, word: JString,
@@ -632,6 +700,115 @@ pub extern "system" fn Java_com_example_offlineime_NativeEngine_analyzeStrokes(
     });
     match encoded {
         Some(bytes) => env.byte_array_from_slice(&bytes).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_voiceInsertCommas(
+    mut env: JNIEnv, _class: JClass, raw: JString, pauses: JIntArray, auto_punct: jboolean,
+) -> jstring {
+    let raw = text(&mut env, &raw);
+    let mut offsets = Vec::new();
+    if !pauses.is_null() {
+        let len = env.get_array_length(&pauses).unwrap_or(0);
+        if len > 0 {
+            let mut buffer = vec![0i32; len as usize];
+            if env.get_int_array_region(&pauses, 0, &mut buffer).is_ok() {
+                offsets = buffer;
+            }
+        }
+    }
+    let out = guard(raw.clone(), || {
+        voice::insert_clause_commas(&raw, &offsets, auto_punct != JNI_FALSE)
+    });
+    new_string(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_voiceProcess(
+    mut env: JNIEnv, _class: JClass, input: JString, spoken: jboolean, numbers: jboolean,
+) -> jstring {
+    let input = text(&mut env, &input);
+    let out = guard(input.clone(), || {
+        voice::process(&input, spoken != JNI_FALSE, numbers != JNI_FALSE)
+    });
+    new_string(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_voiceFinishSentence(
+    mut env: JNIEnv, _class: JClass, input: JString, auto_punct: jboolean,
+) -> jstring {
+    let input = text(&mut env, &input);
+    let out = guard(input.clone(), || {
+        voice::finish_sentence(&input, auto_punct != JNI_FALSE)
+    });
+    new_string(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_voiceNormalizeNumbers(
+    mut env: JNIEnv, _class: JClass, input: JString,
+) -> jstring {
+    let input = text(&mut env, &input);
+    let out = guard(input.clone(), || voice::normalize_numbers(&input));
+    new_string(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_preprocessHandwriting(
+    env: JNIEnv, _class: JClass, gray: JByteArray, width: jint, height: jint,
+) -> jfloatArray {
+    let Some(bytes) = read_bytes(&env, &gray) else { return std::ptr::null_mut() };
+    if width <= 0 || height <= 0 {
+        return std::ptr::null_mut();
+    }
+    let prepared = guard(None, || {
+        crate::preprocess::preprocess(&bytes, width as usize, height as usize)
+    });
+    let Some(values) = prepared else { return std::ptr::null_mut() };
+    let Ok(array) = env.new_float_array(values.len() as i32) else {
+        return std::ptr::null_mut();
+    };
+    if env.set_float_array_region(&array, 0, &values).is_err() {
+        return std::ptr::null_mut();
+    }
+    array.into_raw()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_emojiIndexBuild(
+    mut env: JNIEnv, _class: JClass, items: JObjectArray, texts: JObjectArray, wechat: JObjectArray,
+) -> jboolean {
+    let item_rows = read_strings(&mut env, &items);
+    let text_rows = read_strings(&mut env, &texts);
+    let wechat_rows = read_strings(&mut env, &wechat);
+    let built = guard(false, || {
+        let index = emoji::build(&item_rows, &text_rows, &wechat_rows);
+        *emoji_index().write().unwrap_or_else(|p| p.into_inner()) = Some(index);
+        true
+    });
+    if built { JNI_TRUE } else { JNI_FALSE }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_emojiSearch(
+    mut env: JNIEnv, _class: JClass, query: JString, favorites: JObjectArray,
+    recent: JObjectArray, custom: JObjectArray, include_wechat: jboolean,
+) -> jobjectArray {
+    let query = text(&mut env, &query);
+    let favorites = read_strings(&mut env, &favorites);
+    let recent = read_strings(&mut env, &recent);
+    let custom = read_strings(&mut env, &custom);
+    let results = guard(None, || {
+        let index = emoji_index().read().unwrap_or_else(|p| p.into_inner());
+        index.as_ref().map(|value| {
+            emoji::search(value, &query, &favorites, &recent, &custom, include_wechat != JNI_FALSE)
+        })
+    });
+    match results {
+        Some(values) => strings(&mut env, &values),
         None => std::ptr::null_mut(),
     }
 }

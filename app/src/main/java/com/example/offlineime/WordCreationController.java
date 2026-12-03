@@ -8,9 +8,7 @@ import android.view.inputmethod.InputConnection;
 import android.widget.Toast;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 /** Manages explicit word creation drafts, ordinary word assembly offers, name mode, and custom word saves. */
 final class WordCreationController {
@@ -136,18 +134,6 @@ final class WordCreationController {
 
     boolean hasSaveActions() {
         return host.canSaveExplicitWord() && (ordinaryWordOffer != null || lastCustomWordChange != null);
-    }
-
-    List<PinyinDictionary.Entry> filterCreationStrokes(List<PinyinDictionary.Entry> source, String strokes) {
-        if (strokes.isEmpty()) return source;
-        Set<String> letters = new HashSet<>(
-                StrokeInputDictionary.get(host.context()).suggestCharacters(host.context(), strokes, 10000));
-        List<PinyinDictionary.Entry> filtered = new ArrayList<>();
-        for (PinyinDictionary.Entry entry : source) {
-            QueryWork.check();
-            if (entry.codePointLength == 1 && letters.contains(entry.word)) filtered.add(entry);
-        }
-        return filtered;
     }
 
     void trackOrdinaryWordSelection(PinyinDictionary.Entry selected, int consumed) {

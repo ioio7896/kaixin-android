@@ -323,6 +323,30 @@ final class ComposingSessionController {
         return true;
     }
 
+    boolean unlockNinePathOnBackspace() {
+        int at = Math.min(buffer.length(), cursor);
+        pathEditor.sync(buffer.toString(), true);
+        if (!pathEditor.unlockForBackspace(at)) return false;
+        lockedPinyinPath = "";
+        clearSegmentsCache();
+        return true;
+    }
+
+    String nineKeyEnterText(List<PinyinPathEditor.Segment> segments) {
+        StringBuilder out = new StringBuilder(buffer.length());
+        int offset = 0;
+        for (PinyinPathEditor.Segment segment : segments) {
+            // A fragment can lack a reading even when a neighbouring syllable is locked.
+            out.append(buffer, offset, segment.start);
+            String reading = displayReading(segment, false, true);
+            int separator = reading.indexOf('/');
+            out.append(reading, 0, separator < 0 ? reading.length() : separator);
+            offset = segment.end;
+        }
+        out.append(buffer, offset, buffer.length());
+        return out.toString().replace("'", "");
+    }
+
     boolean deleteBackward(OfflineImeService.Mode mode) {
         int at = mode == OfflineImeService.Mode.PINYIN || mode == OfflineImeService.Mode.NINE
                 ? Math.min(buffer.length(), cursor) : buffer.length();

@@ -1,32 +1,74 @@
 package com.example.offlineime;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
+import android.content.SharedPreferences;
 
-/** Offline search across Unicode names, keywords, categories and literal glyphs. */
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Offline search across Unicode names, keywords, aliases, kaomoji, combos,
+ * decorations, custom entries and optional WeChat markers.
+ *
+ * Catalog indexing, matching and ranking live in the Rust engine. Java supplies
+ * the catalog rows once per {@link EmojiCatalog} instance and passes the small
+ * usage/favourite state with each query.
+ */
 final class EmojiSearch {
+    private static EmojiCatalog indexedCatalog;
+    private static boolean unavailable;
+
     private EmojiSearch() { }
 
     static List<String> find(EmojiCatalog catalog, String query) {
-        String normalized = query.trim().toLowerCase(Locale.ROOT);
-        List<String> exact = new ArrayList<>(), matching = new ArrayList<>();
-        if (normalized.isEmpty()) return exact;
-        String[] terms = normalized.split("\\s+");
-        String literalQuery = EmojiCatalog.key(normalized);
-        boolean tones = normalized.contains("肤色") || normalized.contains("skin tone");
-        for (EmojiCatalog.Item item : catalog.items()) {
-            boolean literal = EmojiCatalog.key(item.glyph).equals(literalQuery);
-            if (!literal && !tones && !item.base.equals(item.glyph)) continue;
-            if (literal || item.name.equalsIgnoreCase(normalized)) {
-                if (EmojiCatalog.visible(item.glyph)) exact.add(item.glyph);
-            } else {
-                boolean matches = true;
-                for (String term : terms) if (!item.searchable.contains(term)) { matches = false; break; }
-                if (matches && EmojiCatalog.visible(item.glyph)) matching.add(item.glyph);
-            }
+        return find(catalog, null, query, false);
+    }
+
+    static List<String> find(EmojiCatalog catalog, SharedPreferences prefs, String query, boolean includeWeChat) {
+        String normalized = query == null ? "" : query.trim();
+        if (normalized.isEmpty() || catalog == null || unavailable) return new ArrayList<>();
+        try {
+            ensureIndex(catalog);
+            List<String> favorites = prefs == null ? java.util.Collections.emptyList() : EmojiPreferences.favorites(prefs);
+            List<String> recent = prefs == null ? java.util.Collections.emptyList() : EmojiPreferences.recent(prefs);
+            List<String> custom = prefs == null ? java.util.Collections.emptyList() : EmojiPreferences.customEntries(prefs);
+            String[] values = NativeEngine.emojiSearch(normalized,
+                    favorites.toArray(new String[0]),
+                    recent.toArray(new String[0]),
+                    custom.toArray(new String[0]),
+                    includeWeChat);
+            return values == null ? new ArrayList<>() : new ArrayList<>(Arrays.asList(values));
+        } catch (LinkageError | RuntimeException error) {
+            unavailable = true;
+            return new ArrayList<>();
         }
-        exact.addAll(matching);
-        return exact;
+    }
+
+    private static synchronized void ensureIndex(EmojiCatalog catalog) {
+        if (catalog == indexedCatalog) return;
+        ArrayList<String> items = new ArrayList<>();
+        for (EmojiCatalog.Item item : catalog.items()) {
+            items.add(item.glyph + '\t' + item.name + '\t' + item.searchable + '\t' + item.base
+                    + '\t' + (EmojiCatalog.visible(item.glyph) ? '1' : '0'));
+        }
+        ArrayList<String> texts = new ArrayList<>();
+        addTextRows(texts, catalog.kaomojiEntries());
+        addTextRows(texts, catalog.comboEntries());
+        addTextRows(texts, catalog.decorationEntries());
+        ArrayList<String> wechat = new ArrayList<>();
+        for (Map.Entry<String, String> entry : WeChatEmojiCatalog.entries().entrySet()) {
+            wechat.add(entry.getKey() + '\t' + entry.getValue());
+        }
+        if (NativeEngine.emojiIndexBuild(items.toArray(new String[0]),
+                texts.toArray(new String[0]), wechat.toArray(new String[0]))) {
+            indexedCatalog = catalog;
+        }
+    }
+
+    private static void addTextRows(List<String> rows, EmojiCatalog.TextEntry[] entries) {
+        for (EmojiCatalog.TextEntry entry : entries) {
+            rows.add(entry.glyph + '\t' + entry.description + '\t' + entry.searchable);
+        }
     }
 }

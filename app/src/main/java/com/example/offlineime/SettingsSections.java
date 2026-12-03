@@ -4,25 +4,27 @@ import android.content.Context;
 
 /** Section names are stable saved-state identifiers. Labels are user-facing resources. */
 enum SettingsSections {
-    SETUP(R.string.settings_setup, 0, 0),
-    APPEARANCE(R.string.settings_appearance, R.string.settings_appearance_summary, R.drawable.ic_settings_palette),
-    CANDIDATE(R.string.settings_candidate, R.string.settings_candidate_summary, R.drawable.ic_settings_text),
-    INPUT(R.string.settings_input, R.string.settings_input_summary, R.drawable.ic_settings_sliders),
-    LAYOUT(R.string.settings_layout, R.string.settings_layout_summary, R.drawable.ic_settings_sliders),
-    DICTIONARY(R.string.settings_dictionary, R.string.settings_dictionary_summary, R.drawable.ic_settings_dictionary),
-    PRIVACY(R.string.settings_privacy, R.string.settings_privacy_summary, R.drawable.ic_settings_shield),
-    CLIPBOARD(R.string.settings_clipboard, R.string.settings_clipboard_summary, R.drawable.ic_settings_dictionary),
-    QUICK_PHRASES(R.string.settings_phrases, R.string.settings_phrases_summary, R.drawable.ic_settings_text),
-    ABOUT(R.string.settings_about, R.string.settings_about_summary, R.drawable.ic_settings_info);
+    SETUP(R.string.settings_setup, 0, 0, 0),
+    APPEARANCE(R.string.settings_appearance, R.string.settings_appearance_summary, R.drawable.ic_toolbar_keyboard, 0xff7958d7),
+    CANDIDATE(R.string.settings_candidate, R.string.settings_candidate_summary, R.drawable.ic_settings_text, 0xff1474db),
+    INPUT(R.string.settings_input, R.string.settings_input_summary, R.drawable.ic_settings_home_bolt, 0xff208944),
+    LAYOUT(R.string.settings_layout, R.string.settings_layout_summary, R.drawable.ic_settings_home_layout, 0xffc66a0b),
+    DICTIONARY(R.string.settings_dictionary, R.string.settings_dictionary_summary, R.drawable.ic_settings_dictionary, 0xff8c52c7),
+    PRIVACY(R.string.settings_privacy, R.string.settings_privacy_summary, R.drawable.ic_settings_shield, 0xffc74456),
+    CLIPBOARD(R.string.settings_clipboard, R.string.settings_clipboard_summary, R.drawable.ic_toolbar_clipboard, 0xff1479c5),
+    QUICK_PHRASES(R.string.settings_phrases, R.string.settings_phrases_summary, R.drawable.ic_toolbar_phrases, 0xff258142),
+    ABOUT(R.string.settings_about, R.string.settings_about_summary, R.drawable.ic_settings_info, 0xff677080);
 
     final int title;
     final int summary;
     final int icon;
+    final int iosIconColor;
 
-    SettingsSections(int title, int summary, int icon) {
+    SettingsSections(int title, int summary, int icon, int iosIconColor) {
         this.title = title;
         this.summary = summary;
         this.icon = icon;
+        this.iosIconColor = iosIconColor;
     }
 
     static SettingsSections restore(Context context, String id, String legacyTitle) {
@@ -35,7 +37,9 @@ enum SettingsSections {
 
     /** “外观反馈”恢复默认时清除的键。 */
     static final String[] APPEARANCE_KEYS = {
-            "theme", "dark", "appearance_mode", "high_contrast", "one_hand", "one_hand_side", "one_hand_width",
+            KeyboardTheme.PREF_SKIN, "dark", "appearance_mode", KeyboardTheme.PREF_KEY_STYLE, "key_weight",
+            KeyboardBackgroundStore.PREF_ENABLED, KeyboardBackgroundStore.PREF_DIM, KeyboardBackgroundStore.PREF_REVISION,
+            "high_contrast", "one_hand", "one_hand_side", "one_hand_width",
             "split_keyboard", "split_gap", "split_center_panel", "floating", "floating_width", "floating_height",
             "tablet_preset_portrait", "tablet_preset_landscape",
             "tablet_pc_layout", "tablet_width_mode", "tablet_edge_margin",
@@ -59,7 +63,7 @@ enum SettingsSections {
             VoiceSettings.PREF_SPOKEN_PUNCTUATION, VoiceSettings.PREF_ITN_NUMBERS,
             VoiceSettings.PREF_COMMIT_MODE, VoiceSettings.PREF_SILENCE_TIMEOUT,
             VoiceSettings.PREF_CUSTOM_HOTWORDS,
-            "hw_keyboard_enabled", "hw_keyboard_hide_soft", "auto_commit", "space_behavior",
+            "hw_keyboard_enabled", KeyboardPlacement.PREF_HARDWARE_COMPACT, "auto_commit", "space_behavior",
             "candidate_count"
     };
 

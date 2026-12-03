@@ -37,7 +37,7 @@ public final class CustomWordManagerActivity extends Activity {
     private final Runnable expireUndo = () -> { lastChange = null; if (undo != null) undo.setVisibility(View.GONE); };
 
     @Override public void onCreate(Bundle state) {
-        super.onCreate(state); palette = UiTokens.palette(this); setTitle("自定义词与学习词");
+        super.onCreate(state); palette = UiTokens.settingsPalette(this); setTitle("自定义词与学习词");
         LinearLayout page = new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(palette.background); page.setPadding(dp(16), dp(12), dp(16), dp(8));
         page.setOnApplyWindowInsetsListener((view, insets) -> {

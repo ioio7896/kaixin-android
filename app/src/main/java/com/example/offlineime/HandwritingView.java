@@ -5,10 +5,14 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.MotionEvent;
@@ -38,11 +42,13 @@ public final class HandwritingView extends View {
     private final Callback callback;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint guidePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint guideFramePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint watermarkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float density;
 
     private final List<Path> paths = new ArrayList<>();
     private final List<List<OfflineHandwritingRecognizer.Point>> strokes = new ArrayList<>();
-    private final List<Float> strokeWidths = new ArrayList<>();
     private final List<Integer> boundaries = new ArrayList<>();
     // A marked segment ends at a stroke index. The unsegmented line uses its
     // recognized character positions and keeps edits while that prefix still matches.
@@ -67,6 +73,9 @@ public final class HandwritingView extends View {
     private Path currentPath;
     private List<OfflineHandwritingRecognizer.Point> currentStroke;
     private float currentStrokeWidthScale = 1f;
+    private float lastInkRadius;
+    private float lastMoveX, lastMoveY;
+    private long lastMoveTimeMs;
     private int activePointer = -1;
     private float inkScale = 1f;
     private Bitmap committedBitmap;
@@ -82,9 +91,14 @@ public final class HandwritingView extends View {
         settings = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
         continuous = !singleOnly && settings.getBoolean("handwriting_continuous", false);
         density = getResources().getDisplayMetrics().density;
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setStyle(Paint.Style.FILL);
+        guidePaint.setStyle(Paint.Style.STROKE);
+        guidePaint.setStrokeWidth(Math.max(1f, 0.9f * density));
+        guidePaint.setPathEffect(new DashPathEffect(new float[]{4f * density, 4f * density}, 0f));
+        guideFramePaint.setStyle(Paint.Style.STROKE);
+        guideFramePaint.setStrokeWidth(Math.max(1f, 0.9f * density));
+        watermarkPaint.setTextAlign(Paint.Align.CENTER);
+        watermarkPaint.setTextSize(14f * getResources().getDisplayMetrics().scaledDensity);
         setContentDescription("手写输入区域");
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         setClickable(true);
@@ -95,8 +109,17 @@ public final class HandwritingView extends View {
     int revision() { return revision; }
 
     void applyTheme(KeyboardTheme theme) {
-        paint.setColor(KeyboardTheme.readableText(theme.text, theme.key));
-        setBackgroundColor(theme.key);
+        int ink = KeyboardTheme.readableText(theme.text, theme.key);
+        paint.setColor(ink);
+        guidePaint.setColor(KeyboardTheme.withAlpha(ink, theme.isDark ? 0x1d : 0x17));
+        guideFramePaint.setColor(KeyboardTheme.withAlpha(ink, theme.isDark ? 0x26 : 0x1c));
+        watermarkPaint.setColor(KeyboardTheme.withAlpha(ink, theme.isDark ? 0x42 : 0x38));
+        GradientDrawable card = new GradientDrawable();
+        card.setColor(theme.keySurface);
+        card.setCornerRadius(14f * density);
+        card.setStroke(Math.max(1, Math.round(0.75f * density)), theme.keyBorder);
+        setBackground(card);
+        setClipToOutline(true);
         committedDirty = true;
         invalidate();
     }
@@ -122,12 +145,7 @@ public final class HandwritingView extends View {
             if (!strokes.isEmpty()) {
                 committedCanvas.save();
                 committedCanvas.scale(inkScale, inkScale);
-                float baseWidth = 5f * density / inkScale;
-                for (int i = 0; i < strokes.size(); i++) {
-                    float scale = i < strokeWidths.size() ? strokeWidths.get(i) : 1f;
-                    paint.setStrokeWidth(baseWidth * scale);
-                    drawStroke(committedCanvas, paths.get(i), strokes.get(i));
-                }
+                for (Path path : paths) committedCanvas.drawPath(path, paint);
                 committedCanvas.restore();
             }
             committedDirty = false;
@@ -135,15 +153,14 @@ public final class HandwritingView extends View {
         return true;
     }
 
-    private void drawCommittedStroke(Path path, List<OfflineHandwritingRecognizer.Point> stroke, float widthScale) {
+    private void drawCommittedStroke(Path path) {
         if (committedDirty || committedBitmap == null || committedBitmap.isRecycled() || committedCanvas == null) {
             committedDirty = true;
             return;
         }
         committedCanvas.save();
         committedCanvas.scale(inkScale, inkScale);
-        paint.setStrokeWidth((5f * density / inkScale) * widthScale);
-        drawStroke(committedCanvas, path, stroke);
+        committedCanvas.drawPath(path, paint);
         committedCanvas.restore();
     }
 
@@ -158,39 +175,61 @@ public final class HandwritingView extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        if (!isTransparentOverlay()) drawGuides(canvas);
         if (!strokes.isEmpty()) {
             if (ensureCommittedCache()) {
                 canvas.drawBitmap(committedBitmap, 0f, 0f, null);
             } else {
                 canvas.save();
                 canvas.scale(inkScale, inkScale);
-                float baseWidth = 5f * density / inkScale;
-                for (int i = 0; i < strokes.size(); i++) {
-                    float scale = i < strokeWidths.size() ? strokeWidths.get(i) : 1f;
-                    paint.setStrokeWidth(baseWidth * scale);
-                    drawStroke(canvas, paths.get(i), strokes.get(i));
-                }
+                for (Path path : paths) canvas.drawPath(path, paint);
                 canvas.restore();
             }
         }
         if (currentStroke != null) {
             canvas.save();
             canvas.scale(inkScale, inkScale);
-            float baseWidth = 5f * density / inkScale;
-            paint.setStrokeWidth(baseWidth * currentStrokeWidthScale);
-            drawStroke(canvas, currentPath, currentStroke);
+            canvas.drawPath(currentPath, paint);
             canvas.restore();
         }
     }
 
-    private void drawStroke(Canvas canvas, Path path, List<OfflineHandwritingRecognizer.Point> stroke) {
-        if (stroke.size() == 1) {
-            OfflineHandwritingRecognizer.Point point = stroke.get(0);
-            paint.setStyle(Paint.Style.FILL);
-            canvas.drawCircle(point.x, point.y, paint.getStrokeWidth() / 2, paint);
-            paint.setStyle(Paint.Style.STROKE);
+    private boolean isTransparentOverlay() {
+        return getBackground() instanceof ColorDrawable
+                && ((ColorDrawable) getBackground()).getColor() == Color.TRANSPARENT;
+    }
+
+    private void drawGuides(Canvas canvas) {
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        if (continuous) {
+            float inset = 14f * density;
+            float midY = h * 0.5f;
+            float baseY = h * 0.78f;
+            canvas.drawLine(inset, midY, w - inset, midY, guidePaint);
+            canvas.drawLine(inset, baseY, w - inset, baseY, guideFramePaint);
         } else {
-            canvas.drawPath(path, paint);
+            float margin = 12f * density;
+            float side = Math.min(w - margin * 2f, h - margin * 2f);
+            if (side > 36f * density) {
+                float left = (w - side) * 0.5f;
+                float top = (h - side) * 0.5f;
+                float right = left + side;
+                float bottom = top + side;
+                float cx = w * 0.5f;
+                float cy = h * 0.5f;
+                canvas.drawRoundRect(left, top, right, bottom, 8f * density, 8f * density, guideFramePaint);
+                canvas.drawLine(left, cy, right, cy, guidePaint);
+                canvas.drawLine(cx, top, cx, bottom, guidePaint);
+                canvas.drawLine(left, top, right, bottom, guidePaint);
+                canvas.drawLine(right, top, left, bottom, guidePaint);
+            }
+        }
+        if (strokes.isEmpty() && currentStroke == null) {
+            String hint = continuous ? "从左向右连写汉字" : "在此书写汉字";
+            Paint.FontMetrics fm = watermarkPaint.getFontMetrics();
+            float y = (h - fm.ascent - fm.descent) * 0.5f;
+            canvas.drawText(hint, w * 0.5f, y, watermarkPaint);
         }
     }
 
@@ -260,6 +299,9 @@ public final class HandwritingView extends View {
                 currentPath = new Path();
                 currentStroke = new ArrayList<>();
                 currentStrokeWidthScale = stylusWidthScale(event, 0);
+                lastMoveX = event.getX();
+                lastMoveY = event.getY();
+                lastMoveTimeMs = event.getEventTime();
                 addPoint(event.getX(), event.getY());
                 callback.onInkChanged(true);
                 callback.onStatus(continuous ? "从左向右书写，可点「分字」" : "单字书写");
@@ -272,6 +314,17 @@ public final class HandwritingView extends View {
                     stylusPalmRejectUntilMs = now + PALM_REJECT_WINDOW_MS;
                     float sampleScale = stylusWidthScale(event, pointerIndex);
                     currentStrokeWidthScale = currentStrokeWidthScale * 0.7f + sampleScale * 0.3f;
+                } else {
+                    float exMove = event.getX(pointerIndex);
+                    float eyMove = event.getY(pointerIndex);
+                    long dt = Math.max(1L, event.getEventTime() - lastMoveTimeMs);
+                    float speedDpPerMs = (float) (Math.hypot(exMove - lastMoveX, eyMove - lastMoveY) / (density * dt));
+                    // Gentle speed-reactive brush taper: slower strokes are slightly richer, fast sweeps sleeker.
+                    float targetScale = Math.max(0.78f, Math.min(1.16f, 1.14f - speedDpPerMs * 0.22f));
+                    currentStrokeWidthScale = currentStrokeWidthScale * 0.78f + targetScale * 0.22f;
+                    lastMoveX = exMove;
+                    lastMoveY = eyMove;
+                    lastMoveTimeMs = event.getEventTime();
                 }
                 int pad = (int) Math.ceil(5f * density * currentStrokeWidthScale) + 2;
                 float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY;
@@ -315,8 +368,7 @@ public final class HandwritingView extends View {
                     }
                     strokes.add(currentStroke);
                     paths.add(currentPath);
-                    strokeWidths.add(currentStrokeWidthScale);
-                    drawCommittedStroke(currentPath, currentStroke, currentStrokeWidthScale);
+                    drawCommittedStroke(currentPath);
                     endStroke();
                     scheduleRecognition();
                     if (dot && action == MotionEvent.ACTION_UP) performClick();
@@ -345,13 +397,23 @@ public final class HandwritingView extends View {
     private boolean addPoint(float x, float y) {
         x = Math.max(0f, Math.min(getWidth(), x)) / inkScale;
         y = Math.max(0f, Math.min(getHeight(), y)) / inkScale;
-        if (currentStroke.isEmpty()) {
-            currentPath.moveTo(x, y);
-        } else {
+        float radius = 2.5f * density * currentStrokeWidthScale / inkScale;
+        if (!currentStroke.isEmpty()) {
             OfflineHandwritingRecognizer.Point last = currentStroke.get(currentStroke.size() - 1);
-            if (Math.hypot(x - last.x, y - last.y) * inkScale < 1.5f * density) return false;
-            currentPath.lineTo(x, y);
+            float dx = x - last.x, dy = y - last.y;
+            float distance = (float) Math.hypot(dx, dy);
+            if (distance * inkScale < 1.5f * density) return false;
+
+            // Join the two sample widths, then round the end of each segment.
+            float nx = -dy / distance, ny = dx / distance;
+            currentPath.moveTo(last.x + nx * lastInkRadius, last.y + ny * lastInkRadius);
+            currentPath.lineTo(last.x - nx * lastInkRadius, last.y - ny * lastInkRadius);
+            currentPath.lineTo(x - nx * radius, y - ny * radius);
+            currentPath.lineTo(x + nx * radius, y + ny * radius);
+            currentPath.close();
         }
+        currentPath.addCircle(x, y, radius, Path.Direction.CW);
+        lastInkRadius = radius;
         if (currentStroke.size() >= 2048) {
             ArrayList<OfflineHandwritingRecognizer.Point> compact = new ArrayList<>(1024);
             for (int i = 0; i < currentStroke.size(); i += 2) compact.add(currentStroke.get(i));
@@ -445,7 +507,6 @@ public final class HandwritingView extends View {
             int last = strokes.size();
             strokes.remove(last - 1);
             paths.remove(last - 1);
-            if (!strokeWidths.isEmpty()) strokeWidths.remove(strokeWidths.size() - 1);
             segmentEdits.remove(last);
             boundaries.removeIf(end -> end > strokes.size());
             committedDirty = true;
@@ -467,13 +528,13 @@ public final class HandwritingView extends View {
         cancelRecognition();
         strokes.clear();
         paths.clear();
-        strokeWidths.clear();
         boundaries.clear();
         inkScale = 1f;
         committedDirty = true;
         clearEdits();
         endStroke();
         clearChoices();
+        invalidate();
         callback.onStatus(idlePrompt());
     }
 
@@ -501,6 +562,7 @@ public final class HandwritingView extends View {
         boundaries.clear();
         clearEdits();
         clearChoices();
+        invalidate();
         callback.onStatus(idlePrompt());
         scheduleRecognition();
     }

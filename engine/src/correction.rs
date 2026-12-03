@@ -37,11 +37,21 @@ fn neighbors(letter: u8) -> &'static [(u8, i32)] {
     }
 }
 
-pub fn variants(syllables: &Syllables, raw: &str, spelling: bool, touches: &[(String, i32)]) -> Vec<(String, i32)> {
+pub fn variants(syllables: &Syllables, raw: &str, spelling: bool, touches: &[i32]) -> Vec<(String, i32)> {
     let mut out = Vec::new();
-    for (code, penalty) in touches.iter().take(3) {
-        if (180..=310).contains(penalty) && code.len() == raw.len() {
-            add(&mut out, syllables, raw, code.as_bytes(), *penalty);
+    if !touches.is_empty() && (4..=32).contains(&raw.len()) && raw.bytes().all(|c| c.is_ascii_lowercase()) {
+        // Stable ordering retains the touch sample order when costs tie.
+        let mut alternatives: Vec<_> = touches.chunks_exact(3).collect();
+        alternatives.sort_by_key(|row| row[2]);
+        let mut bytes = raw.as_bytes().to_vec();
+        for row in alternatives.into_iter().take(3) {
+            let (Ok(index), Ok(letter)) = (usize::try_from(row[0]), u8::try_from(row[1])) else { continue };
+            if index >= bytes.len() || !letter.is_ascii_lowercase() || !(180..=310).contains(&row[2]) {
+                continue;
+            }
+            bytes[index] = letter;
+            add(&mut out, syllables, raw, &bytes, row[2]);
+            bytes[index] = raw.as_bytes()[index];
         }
     }
     if !spelling || raw.len() + 1 >= MAX_CORRECTION_LEN {

@@ -201,6 +201,7 @@ fn compiled_dictionary_includes_supplemental_and_rare_syllable_single_chars() {
             flags: F_FULL | F_SHORT,
             limit: 64,
             touch_corrections: &[],
+            creation_strokes: "",
         });
         assert!(
             found.iter().any(|c| c.word == expected && c.tier <= TIER_EXACT_FULL),
@@ -255,6 +256,7 @@ fn single_syllable_query_never_evicts_low_frequency_exact_chars_under_limit() {
         flags: F_FULL | F_SHORT,
         limit: 16,
         touch_corrections: &[],
+        creation_strokes: "",
     });
     assert_eq!(found.len(), 16);
     for ch in exact_chars {

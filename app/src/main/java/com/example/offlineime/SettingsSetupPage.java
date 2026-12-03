@@ -3,74 +3,93 @@ package com.example.offlineime;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** Guides the user through enabling and selecting OfflineImeService in Android system settings. */
 final class SettingsSetupPage {
     private final SettingsActivity host;
-    private View homeSetupCard, homeSetupLink;
+    private final boolean ios;
+    private FrameLayout homeSetupCard;
     private int state = -1;
-    private TextView homeSetupTitle, homeSetupDescription, homeSetupAction;
+    private TextView homeSetupTitle, homeSetupDescription;
     private TextView setupStatus, setupStatusDescription, enableStepNumber, enableStepState;
     private TextView pickerStepNumber, pickerStepState, enableSetupAction, pickerSetupAction;
 
     SettingsSetupPage(SettingsActivity host) {
         this.host = host;
+        ios = SettingsSkin.isIos(host);
     }
 
     void addHomeSetupCard(LinearLayout parent) {
         UiTokens.Palette palette = host.palette();
-        LinearLayout card = new LinearLayout(host);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(host.dp(18), host.dp(18), host.dp(18), host.dp(18));
-        homeSetupCard = card;
-        TextView eyebrow = host.text("开始使用", 12, palette.accent);
-        eyebrow.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
-        card.addView(eyebrow);
-        homeSetupTitle = host.text("启用开心输入法", 20, palette.textPrimary);
-        homeSetupTitle.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
-        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
-        titleParams.topMargin = host.dp(8);
-        card.addView(homeSetupTitle, titleParams);
-        homeSetupDescription = host.text("完成系统设置后即可开始使用", 13, palette.textSecondary);
-        LinearLayout.LayoutParams descriptionParams = new LinearLayout.LayoutParams(-1, -2);
-        descriptionParams.topMargin = host.dp(5);
-        card.addView(homeSetupDescription, descriptionParams);
-        homeSetupAction = host.text("去设置  ›", 15, Color.WHITE);
-        homeSetupAction.setGravity(Gravity.CENTER);
-        homeSetupAction.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
-        homeSetupAction.setOnClickListener(v -> host.openSection(SettingsSections.SETUP));
-        homeSetupAction.setMinimumHeight(host.dp(UiTokens.MIN_TOUCH));
-        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-1, -2);
-        actionParams.topMargin = host.dp(16);
-        card.addView(homeSetupAction, actionParams);
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
-        cardParams.bottomMargin = host.dp(16);
-        parent.addView(card, cardParams);
-        host.bindPalette(card, () -> {
-            UiTokens.Palette current = host.palette();
-            GradientDrawable background = host.roundRect(current.accentSoft, SettingsUi.CARD_RADIUS);
-            background.setStroke(host.dp(1), current.accent);
-            card.setBackground(background);
-            eyebrow.setTextColor(current.accent);
-            homeSetupTitle.setTextColor(current.textPrimary);
-            homeSetupDescription.setTextColor(current.textSecondary);
-            homeSetupAction.setBackground(host.pressableRoundRect(
-                    current.accent, host.darken(current.accent), SettingsUi.CONTROL_RADIUS));
-        });
-    }
+        homeSetupCard = new FrameLayout(host);
+        int radius = ios ? 12 : 10;
+        GradientDrawable background = host.roundRect(palette.surface, radius);
+        if (!ios) {
+            background.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+            background.setColors(new int[]{palette.accentSoft, palette.surface, palette.accentSoft});
+        }
+        homeSetupCard.setBackground(background);
+        homeSetupCard.setClipToOutline(true);
+        homeSetupCard.setForeground(new RippleDrawable(ColorStateList.valueOf(palette.accentSoft),
+                null, host.roundRect(Color.WHITE, radius)));
+        homeSetupCard.setFocusable(true);
+        homeSetupCard.setOnClickListener(v -> host.openSection(SettingsSections.SETUP));
 
-    void setHomeSetupLink(View link) {
-        homeSetupLink = link;
-        link.setVisibility(View.GONE);
+        if (!ios) {
+            ImageView fold = new ImageView(host);
+            fold.setImageResource(R.drawable.ic_setup_fold);
+            fold.setImageTintList(ColorStateList.valueOf(palette.accent));
+            fold.setScaleType(ImageView.ScaleType.FIT_XY);
+            fold.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            homeSetupCard.addView(fold, new FrameLayout.LayoutParams(host.dp(76), -1, Gravity.END));
+        }
+        LinearLayout row = new LinearLayout(host);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(host.dp(ios ? 52 : 74));
+        row.setPaddingRelative(host.dp(ios ? 14 : 18), host.dp(8), host.dp(16), host.dp(8));
+        row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        homeSetupCard.addView(row, new FrameLayout.LayoutParams(-1, -2));
+        if (ios) {
+            ImageView gear = new ImageView(host);
+            gear.setImageResource(R.drawable.ic_toolbar_settings);
+            gear.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+            gear.setBackground(host.roundRect(0xff737e90, 7));
+            int inset = host.dp(5);
+            gear.setPadding(inset, inset, inset, inset);
+            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(host.dp(28), host.dp(28));
+            iconParams.setMarginEnd(host.dp(12));
+            row.addView(gear, iconParams);
+        }
+        LinearLayout labels = new LinearLayout(host);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        homeSetupTitle = host.text(host.getString(R.string.settings_setup_entry), ios ? 16 : 18, palette.textPrimary);
+        homeSetupTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        labels.addView(homeSetupTitle);
+        homeSetupDescription = host.text("", 13, palette.textSecondary);
+        homeSetupDescription.setVisibility(View.GONE);
+        labels.addView(homeSetupDescription);
+        ImageView chevron = new ImageView(host);
+        chevron.setImageResource(R.drawable.ic_settings_chevron);
+        chevron.setImageTintList(ColorStateList.valueOf(ios ? palette.textSecondary : palette.accent));
+        row.addView(chevron, new LinearLayout.LayoutParams(host.dp(18), host.dp(18)));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = host.dp(8);
+        parent.addView(homeSetupCard, params);
     }
 
     void releaseDetails() {
@@ -102,7 +121,7 @@ final class SettingsSetupPage {
         page.addView(hero, new LinearLayout.LayoutParams(-1, -2));
         host.bindPalette(hero, () -> {
             UiTokens.Palette current = host.palette();
-            hero.setBackground(host.roundRect(current.accentSoft, SettingsUi.CARD_RADIUS));
+            hero.setBackground(host.roundRect(ios ? current.surface : current.accentSoft, ios ? 12 : 10));
             eyebrow.setTextColor(current.accent);
             setupStatus.setTextColor(current.textPrimary);
             setupStatusDescription.setTextColor(current.textSecondary);
@@ -208,12 +227,9 @@ final class SettingsSetupPage {
 
     private void renderState() {
         UiTokens.Palette palette = host.palette();
-        homeSetupCard.setVisibility(state == 2 ? View.GONE : View.VISIBLE);
-        homeSetupLink.setVisibility(state == 2 ? View.VISIBLE : View.GONE);
-        homeSetupTitle.setText(state == 0 ? "尚未启用输入法" : "还需选择默认输入法");
-        homeSetupDescription.setText(state == 0 ? "先在系统设置中启用，再选择为当前输入法。"
-                : "已完成启用，再进行最后一步即可开始打字。");
-        homeSetupAction.setText(state == 0 ? "去启用输入法  ›" : "去选择输入法  ›");
+        homeSetupDescription.setText(state == 0 ? "尚未启用，点此开始设置"
+                : state == 1 ? "已启用，还需选择为当前输入法" : "已设为当前输入法");
+        homeSetupDescription.setVisibility(state == 2 ? View.GONE : View.VISIBLE);
         homeSetupCard.setContentDescription(homeSetupTitle.getText() + "，" + homeSetupDescription.getText()
                 + "，点击查看设置步骤");
         if (setupStatus == null) return;
@@ -239,7 +255,8 @@ final class SettingsSetupPage {
     private void styleSetupAction(TextView action, boolean primary, boolean enabled) {
         UiTokens.Palette palette = host.palette();
         action.setEnabled(enabled);
-        action.setTextColor(primary ? Color.WHITE : enabled ? palette.accent : palette.textSecondary);
+        int onAccent = Color.luminance(palette.accent) > 0.179f ? Color.BLACK : Color.WHITE;
+        action.setTextColor(primary ? onAccent : enabled ? palette.accent : palette.textSecondary);
         action.setBackground(host.pressableRoundRect(primary ? palette.accent : palette.accentSoft,
                 primary ? host.darken(palette.accent) : palette.surfaceMuted, 12));
         action.setAlpha(enabled ? 1f : 0.65f);

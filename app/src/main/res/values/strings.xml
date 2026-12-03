@@ -3,6 +3,10 @@
     <string name="app_name">开心离线输入法</string>
     <string name="ime_name">开心离线输入法</string>
     <string name="settings_title">输入法设置</string>
+    <string name="settings_skin_title">设置页皮肤</string>
+    <string name="settings_skin_fluent">Fluent 2</string>
+    <string name="settings_skin_ios">iOS 分组</string>
+    <string name="settings_skin_default">默认</string>
     <string name="settings_app_title">开心输入法</string>
     <string name="settings_keyboard_group">键盘设置</string>
     <string name="settings_data_group">数据与应用</string>
@@ -10,7 +14,7 @@
     <string name="settings_offline">完全离线</string>
     <string name="settings_local_storage">输入内容保存在本机</string>
     <string name="settings_setup">启用输入法</string>
-    <string name="settings_setup_entry">启用与切换输入法</string>
+    <string name="settings_setup_entry">输入法设置向导</string>
     <string name="settings_appearance">外观反馈</string>
     <string name="settings_appearance_summary">皮肤、声音与键盘尺寸</string>
     <string name="settings_candidate">候选显示</string>
@@ -46,8 +50,8 @@
     <string name="settings_keyboard_preview_portrait">竖屏键盘预览，高度 %1$d dp</string>
     <string name="settings_keyboard_preview_nine">9 键键盘预览</string>
     <string name="settings_keyboard_preview_qwerty">26 键键盘预览</string>
-    <string name="settings_keyboard_mode_nine">9 键拼音</string>
-    <string name="settings_keyboard_mode_qwerty">26 键拼音</string>
+    <string name="settings_keyboard_mode_nine">9键</string>
+    <string name="settings_keyboard_mode_qwerty">拼音</string>
     <string name="about_version_text">开心离线输入法\n版本：%1$s\n所有候选和用户数据均在本机处理。</string>
     <string name="clipboard_privacy_summary">仅在本机加密保存，打开面板时读取当前文字。密码、隐私模式和敏感内容会跳过。普通记录最多保留 %1$d 条、%2$s，固定内容持续保留。</string>
     <string name="clipboard_retention_forever">永久</string>
@@ -57,7 +61,6 @@
     <string name="clipboard_expiry_days">剩余%1$d天</string>
     <string name="clipboard_entry_metadata">%1$s · %2$s · %3$d字</string>
     <string name="clipboard_entry_pinned_time">固定 · %1$s</string>
-    <string name="panel_search_query">🔍 %1$s</string>
     <string name="custom_words_summary">主动保存 %1$d 个词 · 当前找到 %2$d 个词</string>
     <string name="custom_words_show_more">再显示 %1$d 个词</string>
     <string name="candidate_count">%1$d 个</string>
@@ -104,6 +107,16 @@
     <string name="setting_numeric_value">%1$d%2$s</string>
     <string name="settings_pref_output_script">中文输出</string>
     <string name="settings_pref_default_layout">默认中文键盘</string>
+    <string name="settings_pref_layout_memory_mode">记住键盘布局</string>
+    <string name="settings_pref_auto_detect_keyboard">根据输入框自动切换键盘</string>
+    <string name="settings_pref_auto_detect_keyboard_detail">数字、电话、日期、密码和邮箱框自动匹配对应键盘</string>
+    <string name="settings_pref_uri_default_english">浏览器地址栏默认英文</string>
+    <string name="settings_pref_uri_default_english_detail">未手动记忆过的网址栏默认使用英文；手动切换后以应用记忆为准</string>
+    <string name="settings_pref_clear_app_layout_memory">清除应用布局记忆</string>
+    <string name="settings_pref_clear_app_layout_memory_count">已记住 %1$d 个应用，点击恢复默认</string>
+    <string name="settings_pref_clear_app_layout_memory_empty">当前暂无已记住的应用</string>
+    <string name="settings_pref_clear_app_layout_memory_confirm">将清除各应用内已记住的键盘布局偏好，恢复为全局或默认布局。</string>
+    <string name="settings_pref_clear_app_layout_memory_done">已清除应用布局记忆</string>
     <string name="settings_pref_mixed_english">中文键盘显示英文候选</string>
     <string name="settings_pref_paired_punctuation">符号自动配对</string>
     <string name="settings_pref_gesture_hints">显示操作提示</string>
@@ -153,6 +166,18 @@
     <string name="settings_help_fuzzy_pinyin">开启后，选择需要混用的音组。</string>
     <string name="settings_help_fuzzy_pinyin_detail">开启模糊音后，再选择需要混用的音组。至少四个字母的多字词可补充模糊音候选，正常匹配词优先。</string>
     <string name="settings_pref_appearance_mode">明暗模式</string>
+    <string name="settings_pref_key_style">键帽风格</string>
+    <string name="settings_pref_key_weight">按键字重</string>
+    <string name="settings_pref_custom_bg">自定义键盘背景</string>
+    <string name="settings_pref_custom_bg_choose">选择本地图片</string>
+    <string name="settings_pref_custom_bg_active">已启用 · 点击更换</string>
+    <string name="settings_pref_custom_bg_paused">高对比度下暂停</string>
+    <string name="settings_pref_custom_bg_clear">清除自定义背景图</string>
+    <string name="settings_pref_custom_bg_dim">背景蒙版浓度</string>
+    <string name="settings_pref_custom_bg_summary">图片仅保存在本机应用目录，自动配合半透明键帽保持清晰可读。</string>
+    <string name="settings_pref_custom_bg_saved">已应用自定义键盘背景</string>
+    <string name="settings_pref_custom_bg_failed">无法读取所选图片</string>
+    <string name="settings_pref_custom_bg_cleared">已清除自定义背景图</string>
     <string name="settings_pref_high_contrast">高对比度</string>
     <string name="settings_pref_one_hand_side">单手键盘</string>
     <string name="settings_pref_one_hand_width">单手宽度</string>
@@ -210,6 +235,11 @@
         <item>26键拼音</item>
         <item>9键拼音</item>
     </string-array>
+    <string-array name="settings_pref_layout_memory_mode_options">
+        <item>按应用记住</item>
+        <item>全局记住</item>
+        <item>始终默认</item>
+    </string-array>
     <string-array name="settings_pref_pinyin_scheme_options">
         <item>全拼 / 简拼</item>
         <item>小鹤双拼</item>
@@ -244,6 +274,16 @@
         <item>跟随系统</item>
         <item>浅色</item>
         <item>深色</item>
+    </string-array>
+    <string-array name="settings_pref_key_style_options">
+        <item>立体键帽</item>
+        <item>柔和扁平</item>
+        <item>无边框极简</item>
+    </string-array>
+    <string-array name="settings_pref_key_weight_options">
+        <item>常规</item>
+        <item>中等</item>
+        <item>偏粗</item>
     </string-array>
     <string-array name="settings_pref_one_hand_side_options">
         <item>关闭</item>

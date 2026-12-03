@@ -34,7 +34,12 @@ public final class KeyboardView extends LinearLayout {
     private static final String ENGLISH_SWIPE_LETTERS = "qwertyuiopasdfghjklzxcvbnm";
     private static final String ENGLISH_SWIPE_SYMBOLS = "1234567890@#$%&-+()!?'\"/,.";
     private static final String PINYIN_SWIPE_SYMBOLS = "1234567890@#￥%&-+()！？；：“”、";
-    private static final String[] NINE_IDLE_SYMBOLS = {"，", "。", "？", "！", "、", "：", "；", "……"};
+    static final String[] NINE_IDLE_SYMBOLS = {"，", "。", "？", "！", "、", "：", "；", "……"};
+    static final String[][] NINE_KEY_LABELS = {
+            {"1\n@/.", "2\nABC", "3\nDEF"},
+            {"4\nGHI", "5\nJKL", "6\nMNO"},
+            {"7\nPQRS", "8\nTUV", "9\nWXYZ"}
+    };
     public interface Callback {
         void onKey(String key);
         void onTouchKey(String key, TouchCorrectionModel.Sample sample);
@@ -60,9 +65,7 @@ public final class KeyboardView extends LinearLayout {
     private LinearLayout ninePathPanel;
     private String renderedNinePathInput;
     private int renderedNineFocusStart = -1;
-    private OfflineImeService.Mode renderedPathMode;
-    private String renderedPathInput = "";
-    private int pathTouches;
+    private boolean ninePathTouched;
     private RoundedCardPopup activeMenu;
     private ScrollView expandedCandidatesScroll;
     private List<PinyinDictionary.Entry> expandedCandidateWords = java.util.Collections.emptyList();
@@ -113,8 +116,9 @@ public final class KeyboardView extends LinearLayout {
     private boolean keyLayoutRefreshPending;
     private OfflineImeService.Mode renderedKeyboardMode;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener renderSettingsListener = (prefs, name) -> {
-        if (name == null || name.startsWith("toolbar") || name.equals("theme") || name.equals("dark")
+        if (name == null || name.startsWith("toolbar") || name.equals(KeyboardTheme.PREF_SKIN) || name.equals("dark")
                 || name.equals("high_contrast") || name.startsWith("key_") || name.equals("keyboard_height")
+                || name.startsWith("custom_bg_")
                 || name.startsWith("one_hand") || name.startsWith("floating") || name.startsWith("tablet_") || name.startsWith("split_") || name.startsWith("hw_keyboard_") || name.equals("appearance_mode") || name.equals("privacy_mode")
                 || CandidateTextStyle.affects(name) || name.equals("candidate_count")
                 || name.equals("pinyin_scheme") || name.equals("emoji_legacy_markers")
@@ -123,7 +127,7 @@ public final class KeyboardView extends LinearLayout {
     };
 
     private static final class NinePathSlot {
-        final TextView view;
+        final TouchTrackingTextView view;
         String label = "";
         String action = "", pressedAction;
         String description = "";
@@ -133,7 +137,7 @@ public final class KeyboardView extends LinearLayout {
         boolean hasStyle;
         boolean quickSymbol;
 
-        NinePathSlot(TextView view) { this.view = view; }
+        NinePathSlot(TouchTrackingTextView view) { this.view = view; }
     }
 
     public KeyboardView(Context context) {
@@ -198,7 +202,7 @@ public final class KeyboardView extends LinearLayout {
             @Override public android.content.SharedPreferences settings() { return renderSettings; }
             @Override public CandidateTextStyle candidateStyle() { return KeyboardView.this.candidateStyle(); }
             @Override public int candidateHeightDp() { return KeyboardView.this.candidateHeightDp(); }
-            @Override public int candidateGapDp() { return SettingsRepository.integer(renderSettings, "key_gap", 2); }
+            @Override public int candidateGapDp() { return SettingsRepository.integer(renderSettings, "key_gap", KeyboardTheme.DEFAULT_GAP); }
             @Override public int candidatePageSize() {
                 return CandidatePaging.pageSize(SettingsRepository.integer(renderSettings, "candidate_count", 6));
             }
@@ -246,18 +250,149 @@ public final class KeyboardView extends LinearLayout {
     }
 
     private void updateSurfaceBackground() {
-        int color = theme == null ? backgroundColor() : theme.background;
+        KeyboardTheme current = theme == null ? KeyboardTheme.from(getContext(), dark) : theme;
+        android.graphics.Bitmap wallpaper = current.hasCustomBackground
+                ? KeyboardBackgroundStore.load(getContext()) : null;
+        float density = getResources().getDisplayMetrics().density;
+        setBackground(new KeyboardSurfaceDrawable(current, wallpaper, floatingLandscape, density));
+        header.setBackgroundColor(wallpaper == null ? Color.TRANSPARENT
+                : KeyboardTheme.withAlpha(current.background, 0xeb));
         if (floatingLandscape) {
-            GradientDrawable surface = roundRect(color, 22);
-            surface.setStroke(dp(1), dark ? 0xff444b55 : 0x26303b49);
-            setBackground(surface);
             setElevation(dp(8));
             setClipToOutline(true);
         } else {
-            setBackgroundColor(color);
             setElevation(0f);
             setClipToOutline(false);
         }
+    }
+
+    /** Renders keyboard surface: solid/wallpaper background, subtle top hairline divider, or floating card. */
+    private static final class KeyboardSurfaceDrawable extends android.graphics.drawable.Drawable {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF rect = new android.graphics.RectF();
+        private final android.graphics.Rect wallpaperSource = new android.graphics.Rect();
+        private final android.graphics.Path clipPath = new android.graphics.Path();
+        private final KeyboardTheme theme;
+        private final android.graphics.Bitmap wallpaper;
+        private final boolean floating;
+        private final float density;
+
+        KeyboardSurfaceDrawable(KeyboardTheme theme, android.graphics.Bitmap wallpaper,
+                                boolean floating, float density) {
+            this.theme = theme;
+            this.wallpaper = wallpaper;
+            this.floating = floating;
+            this.density = density;
+        }
+
+        @Override public void draw(android.graphics.Canvas canvas) {
+            android.graphics.Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) return;
+            if (floating) {
+                float radius = 22f * density;
+                rect.set(b);
+                clipPath.rewind();
+                clipPath.addRoundRect(rect, radius, radius, android.graphics.Path.Direction.CW);
+                int save = canvas.save();
+                canvas.clipPath(clipPath);
+                if (wallpaper != null && !wallpaper.isRecycled()) {
+                    KeyboardBackgroundStore.drawCenterCrop(canvas, wallpaper, b,
+                            theme.background, theme.customBgDim, paint, wallpaperSource);
+                } else {
+                    paint.setStyle(android.graphics.Paint.Style.FILL);
+                    paint.setColor(theme.background);
+                    canvas.drawRect(rect, paint);
+                }
+                canvas.restoreToCount(save);
+                paint.setStyle(android.graphics.Paint.Style.STROKE);
+                paint.setStrokeWidth(Math.max(1f, density));
+                paint.setColor(theme.isDark ? 0x38ffffff : 0x26303b49);
+                float half = paint.getStrokeWidth() * 0.5f;
+                rect.inset(half, half);
+                canvas.drawRoundRect(rect, radius - half, radius - half, paint);
+                return;
+            }
+            if (wallpaper != null && !wallpaper.isRecycled()) {
+                KeyboardBackgroundStore.drawCenterCrop(canvas, wallpaper, b,
+                        theme.background, theme.customBgDim, paint, wallpaperSource);
+            } else {
+                paint.setStyle(android.graphics.Paint.Style.FILL);
+                paint.setColor(theme.background);
+                canvas.drawRect(b, paint);
+            }
+            // Subtle top edge hairline separating keyboard canvas from the host app.
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            paint.setColor(theme.topDivider);
+            float lineH = Math.max(1f, 0.75f * density);
+            canvas.drawRect(b.left, b.top, b.right, b.top + lineH, paint);
+        }
+
+        @Override public void getOutline(android.graphics.Outline outline) {
+            android.graphics.Rect b = getBounds();
+            if (floating) outline.setRoundRect(b, 22f * density);
+            else outline.setRect(b);
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); invalidateSelf(); }
+        @Override public void setColorFilter(android.graphics.ColorFilter filter) { paint.setColorFilter(filter); invalidateSelf(); }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    /** Unified slot divider drawable for side punctuation rail (no stacked pill boxes). */
+    private static final class RailSlotDrawable extends android.graphics.drawable.Drawable {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF rect = new android.graphics.RectF();
+        private final int pressedColor, dividerColor;
+        private final boolean showBottomDivider;
+        private final float density;
+        private boolean pressed;
+
+        RailSlotDrawable(int pressedColor, int dividerColor, boolean showBottomDivider, float density) {
+            this.pressedColor = pressedColor;
+            this.dividerColor = dividerColor;
+            this.showBottomDivider = showBottomDivider;
+            this.density = density;
+        }
+
+        @Override public void draw(android.graphics.Canvas canvas) {
+            android.graphics.Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) return;
+            if (pressed) {
+                paint.setStyle(android.graphics.Paint.Style.FILL);
+                paint.setColor(pressedColor);
+                float pad = 2f * density;
+                rect.set(b.left + pad, b.top + pad, b.right - pad, b.bottom - pad);
+                canvas.drawRoundRect(rect, 7f * density, 7f * density, paint);
+            }
+            if (showBottomDivider) {
+                paint.setStyle(android.graphics.Paint.Style.STROKE);
+                paint.setColor(dividerColor);
+                paint.setStrokeWidth(Math.max(1f, 0.6f * density));
+                float inset = 8f * density;
+                float y = b.bottom - paint.getStrokeWidth() * 0.5f;
+                canvas.drawLine(b.left + inset, y, b.right - inset, y, paint);
+            }
+        }
+
+        @Override public boolean isStateful() { return true; }
+        @Override protected boolean onStateChange(int[] states) {
+            boolean next = false;
+            for (int state : states) if (state == android.R.attr.state_pressed) { next = true; break; }
+            if (next == pressed) return false;
+            pressed = next;
+            invalidateSelf();
+            return true;
+        }
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); invalidateSelf(); }
+        @Override public void setColorFilter(android.graphics.ColorFilter filter) { paint.setColorFilter(filter); invalidateSelf(); }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    private void animatePanelIn(View panel) {
+        if (panel == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+        panel.setAlpha(0.84f);
+        panel.setTranslationY(dp(4));
+        panel.animate().alpha(1f).translationY(0f).setDuration(95L).start();
     }
     public void setCandidatePage(int page) { this.candidatePage = Math.max(0, page); }
 
@@ -273,7 +408,7 @@ public final class KeyboardView extends LinearLayout {
         expandedCandidateKey = "";
         expandedCandidatesTouched = false;
         expandedPageRefreshPending = false;
-        applyLayoutPreferences();
+        applyLayoutPreferences(hardwareCompactMode);
         applyCandidateHeaderSizing();
         header.setVisibility(VISIBLE);
         toolbarKeyboardMode = mode;
@@ -283,7 +418,6 @@ public final class KeyboardView extends LinearLayout {
                 : mode == OfflineImeService.Mode.SYMBOLS ? "符" : "字";
         android.content.SharedPreferences settings = renderSettings;
         OfflineImeService service = (OfflineImeService) getContext();
-        renderPinyinPaths(mode, input);
         boolean typing = !input.isEmpty() || !words.isEmpty();
         // Only explicitly entered word creation uses the separate draft row.
         showWordCreationStatus(service.wordCreationStatus());
@@ -301,6 +435,7 @@ public final class KeyboardView extends LinearLayout {
                 + ':' + hardwareCompactMode;
         if (keyboardKey.equals(renderedKeyboardKey)) {
             updateKeyLabels(shift, service);
+            renderPinyinPaths(mode, input);
             return;
         }
         if (renderedKeyboardKey != null && service.keyInputOrder().hasPending()) {
@@ -327,18 +462,16 @@ public final class KeyboardView extends LinearLayout {
         renderedKeyboardKey = keyboardKey;
         renderedKeyboardMode = mode;
         updateKeyLabels(shift, service);
-        // A mode switch can create a new T9 path column after the paths were
-        // first rendered above. Populate that newly attached column as well.
         renderPinyinPaths(mode, input);
     }
 
     private void updateKeyLabels(boolean shift, OfflineImeService service) {
         boolean capsLocked = service.capsLockEnabled();
         if (!qwertyShifts.isEmpty()) {
-            for (KeyButton shiftKey : qwertyShifts) shiftKey.setShiftState(shift, capsLocked, theme);
+            for (KeyButton shiftKey : qwertyShifts) shiftKey.setShiftState(shift, capsLocked);
             for (KeyButton letter : qwertyLetters) letter.setLetterUppercase(shift);
         }
-        if (tabletCapsKey != null) tabletCapsKey.setCapsLockState(capsLocked, theme);
+        if (tabletCapsKey != null) tabletCapsKey.setCapsLockState(capsLocked);
         String action = service.editorActionLabel();
         for (KeyButton key : editorActionKeys) key.setActionCaption(action);
     }
@@ -413,7 +546,7 @@ public final class KeyboardView extends LinearLayout {
 
     private void showCardMenu(View anchor, RoundedCardPopup menu) {
         if (activeMenu != null) activeMenu.dismiss();
-        pathTouches = 0;
+        ninePathTouched = false;
         activeMenu = menu;
         menu.onDismiss(() -> {
             if (activeMenu == menu) activeMenu = null;
@@ -438,15 +571,6 @@ public final class KeyboardView extends LinearLayout {
                 catch (NumberFormatException ignored) { }
             }
         } else callback.onKey(action);
-    }
-
-    private void trackPathTouch(MotionEvent event) {
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) pathTouches++;
-        else if (event.getActionMasked() == MotionEvent.ACTION_UP
-                || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-            pathTouches = Math.max(0, pathTouches - 1);
-            post(() -> ((OfflineImeService) getContext()).refreshPinyinPaths());
-        }
     }
 
     private void addNumericStyle() {
@@ -514,42 +638,51 @@ public final class KeyboardView extends LinearLayout {
     private ScrollView createScrollableSymbolColumn(String[] symbols, int visibleRows, int bottomRowHeight) {
         final int hGap = nineKeyHorizontalGap();
         final int vGap = nineKeyVerticalGap();
-        final KeyTouchRow column = new KeyTouchRow(getContext());
+        final float density = getResources().getDisplayMetrics().density;
+        final LinearLayout column = new LinearLayout(getContext());
         column.setOrientation(VERTICAL);
-        for (String symbol : symbols) {
+        int pressedBg = blendColor(theme.function, theme.accent, dark ? 0.28f : 0.16f);
+        int dividerColor = KeyboardTheme.withAlpha(theme.text, dark ? 0x20 : 0x16);
+        for (int i = 0; i < symbols.length; i++) {
+            String symbol = symbols[i];
             boolean fn = isFunctionKey(symbol);
-            KeyButton b = new KeyButton(getContext(), symbol, fn, theme);
-            if (symbol.length() == 1 && !fn) b.enableKeyPreview();
+            TouchTrackingTextView b = new TouchTrackingTextView(getContext());
+            b.setText(symbol);
+            b.setTextSize(fn ? 13 : 17);
+            b.setTypeface(theme.keyTypeface());
+            b.setTextColor(theme.text);
+            b.setGravity(Gravity.CENTER);
+            b.setSingleLine(true);
+            b.setIncludeFontPadding(false);
+            b.setOpticalCentering(!fn);
+            b.setBackground(new RailSlotDrawable(pressedBg, dividerColor, i + 1 < symbols.length, density));
             b.setOnClickListener(v -> callback.onKey(symbol));
             if ("符号".equals(symbol)) b.setContentDescription("打开全部符号面板");
             else b.setContentDescription("输入符号 " + symbol);
-            LayoutParams params = new LayoutParams(-1, dp(44));
-            params.setMargins(dp(hGap), dp(vGap), dp(hGap), dp(vGap));
-            column.addView(b, params);
+            column.addView(b, new LayoutParams(-1, dp(44)));
         }
         ScrollView scroll = new ScrollView(getContext()) {
             @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 int viewport = MeasureSpec.getSize(heightMeasureSpec);
-                if (viewport > 0 && visibleRows > 0) {
-                    int verticalMargins = 2 * dp(vGap);
-                    int slot = Math.max(dp(42), viewport / visibleRows);
-                    int defaultKeyHeight = Math.max(dp(34), slot - verticalMargins);
-                    int remainingHeight = Math.max(0, viewport - bottomRowHeight);
+                int innerViewport = Math.max(0, viewport - 2 * dp(vGap));
+                if (innerViewport > 0 && visibleRows > 0) {
+                    int defaultSlot = Math.max(dp(38), innerViewport / visibleRows);
+                    int remainingHeight = Math.max(0, innerViewport - Math.max(0, bottomRowHeight - 2 * dp(vGap)));
                     int remainingRows = visibleRows - 1;
                     for (int i = 0; i < column.getChildCount(); i++) {
-                        int keyHeight = defaultKeyHeight;
+                        int slotH = defaultSlot;
                         if (bottomRowHeight > 0 && i < visibleRows) {
-                            int rowHeight = bottomRowHeight;
+                            int rowHeight = Math.max(dp(36), bottomRowHeight - 2 * dp(vGap));
                             if (remainingRows > 0) {
                                 rowHeight = remainingHeight / remainingRows;
                                 remainingHeight -= rowHeight;
                                 remainingRows--;
                             }
-                            keyHeight = Math.max(0, rowHeight - verticalMargins);
+                            slotH = Math.max(dp(32), rowHeight);
                         }
                         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) column.getChildAt(i).getLayoutParams();
-                        if (lp.height != keyHeight) {
-                            lp.height = keyHeight;
+                        if (lp.height != slotH) {
+                            lp.height = slotH;
                             column.forceLayout();
                         }
                     }
@@ -559,7 +692,18 @@ public final class KeyboardView extends LinearLayout {
         };
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(dp(14));
         scroll.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroll.setPadding(dp(hGap), dp(vGap), dp(hGap), dp(vGap));
+        scroll.setClipToPadding(false);
+        GradientDrawable railCard = new GradientDrawable();
+        railCard.setColor(theme.isBorderless()
+                ? KeyboardTheme.withAlpha(theme.function, dark ? 0x62 : 0x58) : theme.functionSurface);
+        railCard.setCornerRadius(dp(Math.round(theme.radius)));
+        if (!theme.isBorderless()) railCard.setStroke(Math.max(1, Math.round(0.6f * density)), theme.keyBorder);
+        column.setBackground(railCard);
+        column.setClipToOutline(true);
         scroll.setContentDescription("常用符号列表，可上下滑动查看更多");
         scroll.addView(column, new ScrollView.LayoutParams(-1, -2));
         return scroll;
@@ -572,7 +716,7 @@ public final class KeyboardView extends LinearLayout {
         KeyButton button = new KeyButton(getContext(), key, !space, current);
         if ("回车".equals(action)) {
             button.setActionIcon(R.drawable.ic_key_enter, key);
-            button.setEmphasized(current);
+            button.setEmphasized();
             editorActionKeys.add(button);
         } else if ("返回".equals(action)) {
             button.setContentDescription("返回进入数字页前的键盘");
@@ -606,6 +750,7 @@ public final class KeyboardView extends LinearLayout {
 
     private String selectedSymbolCategory = "常用";
     private boolean symbolPanelShown;
+    private String symbolPanelSurfaceKey = "";
     private ScrollView symbolContent;
     private LinearLayout symbolGrid;
     private int savedSymbolScroll;
@@ -615,16 +760,22 @@ public final class KeyboardView extends LinearLayout {
     public void showSymbols() { showSymbols(selectedSymbolCategory); }
 
     public void showSymbols(String category) {
-        if (!category.equals(selectedSymbolCategory)) savedSymbolScroll = 0;
-        selectedSymbolCategory = category;
-        if (symbolPanelShown && symbolContent != null && symbolContent.getParent() != null) {
-            updateSymbolCategory(category);
+        applyLayoutPreferences();
+        boolean categoryChanged = !category.equals(selectedSymbolCategory);
+        if (symbolPanelShown && renderedSurfaceKey.equals(symbolPanelSurfaceKey)) {
+            if (categoryChanged) {
+                selectedSymbolCategory = category;
+                savedSymbolScroll = 0;
+                updateSymbolCategory(category);
+            }
             return;
         }
-        applyLayoutPreferences();
         activeToolbarAction = "符号";
         hideComposingHeader();
         removeRows();
+        if (categoryChanged) savedSymbolScroll = 0;
+        selectedSymbolCategory = category;
+        symbolPanelSurfaceKey = renderedSurfaceKey;
         showSymbolHeader();
 
         // Left vertical category rail + right symbol grid doubles visible symbol rows
@@ -642,18 +793,25 @@ public final class KeyboardView extends LinearLayout {
         symbolContent.addView(symbolGrid, new ScrollView.LayoutParams(-1, -2));
         body.addView(symbolContent, new LayoutParams(0, -1, 1f));
         addView(body, new LayoutParams(-1, 0, 1f));
+        animatePanelIn(body);
         addBottomMappedFixed(new String[]{"返回", "123", "空格", "⌫"},
                 new String[]{"返回符号", "123", "空格", "⌫"}, unifiedBottomKeyHeight());
         symbolPanelShown = true;
         updateSymbolCategory(category);
-        symbolContent.post(() -> { if (symbolContent != null) symbolContent.scrollTo(0, savedSymbolScroll); });
+        if (savedSymbolScroll > 0) {
+            ScrollView list = symbolContent;
+            int scrollY = savedSymbolScroll;
+            list.post(() -> {
+                if (list == symbolContent && category.equals(selectedSymbolCategory)) list.scrollTo(0, scrollY);
+            });
+        }
     }
 
     private void showSymbolHeader() {
         toolbarRenderKey = null;
         toolbarRow.removeAllViews();
         toolbarRow.setPadding(dp(4), 0, dp(4), 0);
-        toolbarRow.setBackgroundColor(theme.background);
+        toolbarRow.setBackgroundColor(Color.TRANSPARENT);
         header.setToolbarVisibility(VISIBLE);
         header.applyHeight(dp(48));
         LinearLayout row = new KeyTouchRow(getContext());
@@ -777,16 +935,11 @@ public final class KeyboardView extends LinearLayout {
         String cacheKey = renderedSurfaceKey + ':' + activeToolbarAction + ':' + toolbarKeyboardMode
                 + ':' + ((OfflineImeService) getContext()).isNameMode();
         if (cacheKey.equals(toolbarRenderKey)) return;
-        ArrayList<String> actions = new ArrayList<>();
-        for (int i = 0; i < ToolbarConfig.DEFAULTS.length; i++) {
-            String action = ToolbarConfig.normalize(settings.getString("toolbar_item_" + i,
-                    ToolbarConfig.DEFAULTS[i]), i);
-            if (!action.isEmpty() && !actions.contains(action)) actions.add(action);
-        }
+        List<String> actions = ToolbarConfig.actions(settings);
         toolbarRenderKey = cacheKey;
         toolbarRow.removeAllViews();
         toolbarRow.setPadding(dp(8), 0, dp(8), 0);
-        toolbarRow.setBackgroundColor(theme.background);
+        toolbarRow.setBackgroundColor(Color.TRANSPARENT);
         for (String action : actions) addToolbarAction(action);
         if (handwritingPanel == null && (getResources().getConfiguration().screenWidthDp >= 600
                 || KeyboardPlacement.floating(getContext(), settings)
@@ -797,12 +950,27 @@ public final class KeyboardView extends LinearLayout {
             privacy.setOnClickListener(v -> callback.onKey("隐私模式"));
             toolbarRow.addView(privacy, new LayoutParams(dp(48), -1));
         }
-        // The dismiss control is always the last cell, including when all slots are empty.
-        if (actions.isEmpty()) toolbarRow.addView(new View(getContext()), new LayoutParams(0, 1, 1f));
+        // The dismiss control is always the last cell, separated by a hairline divider.
+        if (actions.isEmpty()) {
+            toolbarRow.addView(new View(getContext()), new LayoutParams(0, 1, 1f));
+        } else {
+            View sep = new View(getContext());
+            sep.setBackgroundColor(KeyboardTheme.withAlpha(theme.text, dark ? 0x24 : 0x18));
+            LayoutParams sepParams = new LayoutParams(Math.max(1, dp(1)), dp(18));
+            sepParams.gravity = Gravity.CENTER_VERTICAL;
+            sepParams.setMargins(dp(2), 0, dp(4), 0);
+            toolbarRow.addView(sep, sepParams);
+        }
         addToolbarAction("收起键盘");
     }
 
-    void cancelKeyTouches() { voiceHoldActive = false; cancelTouchesIn(this); }
+    void cancelKeyTouches() {
+        voiceHoldActive = false;
+        ninePathTouched = false;
+        expandedCandidatesTouched = false;
+        header.cancelCandidateTouch();
+        cancelTouchesIn(this);
+    }
     private void cancelTouchesIn(View view) {
         if (view instanceof KeyButton) ((KeyButton) view).cancelTouch();
         if (view instanceof ViewGroup) {
@@ -810,10 +978,21 @@ public final class KeyboardView extends LinearLayout {
             for (int i = 0; i < group.getChildCount(); i++) cancelTouchesIn(group.getChildAt(i));
         }
     }
+    private static final class PlacementIcon extends ImageView {
+        PlacementIcon(Context context) { super(context); }
+        @Override public boolean performClick() { return super.performClick(); }
+    }
+
+    private static final class FloatingDragHandle extends FrameLayout {
+        FloatingDragHandle(Context context) { super(context); }
+        @Override public boolean performClick() { return super.performClick(); }
+    }
+
     private void addPlacementHandle() {
-        TouchTrackingTextView handle = new TouchTrackingTextView(getContext());
-        handle.setText("↔"); handle.setTextSize(22);
-        handle.setGravity(Gravity.CENTER); handle.setTextColor(theme.accent);
+        PlacementIcon handle = new PlacementIcon(getContext());
+        handle.setImageResource(R.drawable.ic_floating_move);
+        handle.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        handle.setColorFilter(theme.toolbarIcon);
         handle.setContentDescription("键盘位置：浮动时拖动，点击调整尺寸或停靠");
         handle.setOnClickListener(v -> showPlacementMenu(handle));
         final float[] point = new float[4]; final boolean[] dragged = {false};
@@ -884,7 +1063,7 @@ public final class KeyboardView extends LinearLayout {
         bar.addView(hint, new LayoutParams(0, -2, 1f));
 
         TextView expand = new TextView(getContext());
-        expand.setText("软键盘");
+        expand.setText("展开软键盘");
         expand.setTextSize(13);
         expand.setTextColor(theme.text);
         expand.setPadding(dp(10), dp(4), dp(10), dp(4));
@@ -911,12 +1090,12 @@ public final class KeyboardView extends LinearLayout {
         dock.setOnClickListener(v -> callback.onKey("停靠键盘"));
         bar.addView(dock, new LayoutParams(-2, dp(24)));
 
-        TouchTrackingTextView dragPill = new TouchTrackingTextView(getContext());
-        dragPill.setText("━━━━");
-        dragPill.setTextSize(13);
-        dragPill.setGravity(Gravity.CENTER);
-        dragPill.setTextColor(blendColor(theme.text, theme.background, 0.40f));
+        FloatingDragHandle dragPill = new FloatingDragHandle(getContext());
         dragPill.setContentDescription("拖动移动浮动键盘，拖到底部自动停靠");
+        View pillBar = new View(getContext());
+        pillBar.setBackground(roundRect(KeyboardTheme.withAlpha(theme.text, dark ? 0x4c : 0x38), 3));
+        dragPill.addView(pillBar, new FrameLayout.LayoutParams(dp(36), dp(4), Gravity.CENTER));
+        dragPill.setOnClickListener(v -> showPlacementMenu(dragPill));
         final float[] dragPt = new float[4];
         final boolean[] moved = {false};
         dragPill.setOnTouchListener((v, event) -> {
@@ -947,13 +1126,13 @@ public final class KeyboardView extends LinearLayout {
         });
         bar.addView(dragPill, new LayoutParams(0, dp(24), 1f));
 
-        TouchTrackingTextView resizeCorner = new TouchTrackingTextView(getContext());
-        resizeCorner.setText("⤡");
-        resizeCorner.setTextSize(15);
-        resizeCorner.setGravity(Gravity.CENTER);
-        resizeCorner.setTextColor(theme.accent);
-        resizeCorner.setPadding(dp(8), 0, dp(8), 0);
+        PlacementIcon resizeCorner = new PlacementIcon(getContext());
+        resizeCorner.setImageResource(R.drawable.ic_floating_resize);
+        resizeCorner.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        resizeCorner.setColorFilter(theme.accent, android.graphics.PorterDuff.Mode.SRC_IN);
+        resizeCorner.setPadding(dp(6), dp(3), dp(6), dp(3));
         resizeCorner.setContentDescription("拖动调整浮动键盘宽高");
+        resizeCorner.setOnClickListener(v -> showPlacementMenu(resizeCorner));
         final float[] resizePt = new float[2];
         final boolean[] resized = {false};
         resizeCorner.setOnTouchListener((v, event) -> {
@@ -984,7 +1163,7 @@ public final class KeyboardView extends LinearLayout {
             }
             return true;
         });
-        bar.addView(resizeCorner, new LayoutParams(-2, dp(24)));
+        bar.addView(resizeCorner, new LayoutParams(dp(34), dp(24)));
 
         addView(bar, new LayoutParams(-1, dp(26)));
     }
@@ -1002,20 +1181,21 @@ public final class KeyboardView extends LinearLayout {
         View button;
         OfflineImeService.Mode mode = modeForToolbar();
         boolean layout = "键盘布局".equals(action);
+        boolean isModeBadge = layout && renderSettings.getBoolean("show_mode", true);
         boolean selected = action.equals(activeToolbarAction) || (layout && mode != null)
                 || "人名模式".equals(action) && ((OfflineImeService) getContext()).isNameMode();
-        if (layout && renderSettings.getBoolean("show_mode", true)) {
+        if (isModeBadge) {
             TextView badge = new TextView(getContext());
             styleModeBadge(badge, toolbarKeyboardMode, true);
-            badge.setTextColor(selected ? theme.accent : theme.text);
+            badge.setTextColor(selected ? theme.accent : theme.toolbarIcon);
             badge.setContentDescription("键盘布局");
             button = badge;
         } else {
             android.widget.ImageButton icon = new android.widget.ImageButton(getContext());
-            icon.setImageResource("人名模式".equals(action) ? R.drawable.ic_toolbar_keyboard : toolbarIcon(action));
+            icon.setImageResource(ToolbarConfig.icon(action));
             icon.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
             icon.setPadding(dp(8), dp(8), dp(8), dp(8));
-            icon.setColorFilter(selected ? theme.accent : theme.text, android.graphics.PorterDuff.Mode.SRC_IN);
+            icon.setColorFilter(selected ? theme.accent : theme.toolbarIcon, android.graphics.PorterDuff.Mode.SRC_IN);
             button = icon;
         }
         button.setContentDescription("人名模式".equals(action) ? "人名候选，" + (selected ? "已开启，点击退出" : "点击开启")
@@ -1023,25 +1203,31 @@ public final class KeyboardView extends LinearLayout {
                 : "语音".equals(action) ? "语音，点击听写，长按说话松手上屏" : action);
         AccessibilitySupport.selected(button, selected);
         button.setTooltipText("工具".equals(action) ? "文本编辑" : action);
-        int softAccent = blendColor(theme.key, theme.accent, dark ? 0.24f : 0.12f);
+        int softAccent = blendColor(theme.background, theme.accent, dark ? 0.24f : 0.12f);
         android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, roundRect(blendColor(theme.function, theme.accent, 0.18f), 12));
-        states.addState(new int[]{}, roundRect(selected ? softAccent : Color.TRANSPARENT, 12));
+        states.addState(new int[]{android.R.attr.state_pressed}, roundRect(blendColor(theme.function, theme.accent, 0.18f), isModeBadge ? 8 : 11));
+        GradientDrawable idleBg = roundRect(selected ? softAccent : Color.TRANSPARENT, isModeBadge ? 8 : 11);
+        if (isModeBadge && selected) {
+            idleBg.setStroke(Math.max(1, dp(1)), KeyboardTheme.withAlpha(theme.accent, dark ? 0x55 : 0x38));
+        }
+        states.addState(new int[]{}, idleBg);
         button.setBackground(states);
         button.setOnClickListener(v -> {
             if ("日期时间".equals(action)) showDateTimeMenu(button);
             else callback.onKey(action);
         });
         if ("语音".equals(action)) attachVoiceHoldGesture(button);
+        final int targetWidth = dp(38);
+        final int targetHeight = dp(isModeBadge ? 28 : 38);
         FrameLayout cell = new FrameLayout(getContext()) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 FrameLayout.LayoutParams child = (FrameLayout.LayoutParams) getChildAt(0).getLayoutParams();
-                child.width = Math.min(dp(40), Math.max(0, MeasureSpec.getSize(widthSpec) - dp(2)));
+                child.width = Math.min(targetWidth, Math.max(0, MeasureSpec.getSize(widthSpec) - dp(2)));
                 super.onMeasure(widthSpec, heightSpec);
             }
         };
         // Equal cells keep the hit targets generous; the selected surface stays compact.
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(targetWidth, targetHeight, Gravity.CENTER);
         cell.addView(button, params);
         cell.setOnClickListener(v -> button.performClick());
         toolbarRow.addView(cell, "收起键盘".equals(action)
@@ -1146,7 +1332,7 @@ public final class KeyboardView extends LinearLayout {
         third.setBaselineAligned(false);
         // Shift (1.5) + 7 letters (7.0) + Backspace (1.5) = 10.0 units, flush with row 1.
         KeyButton shiftBtn = addKey(third, "⇧", "⇧", 1.5f,
-                nineKeyHorizontalGap(), nineKeyVerticalGap());
+                qwertyHorizontalGap(), qwertyVerticalGap());
         qwertyShifts.add(shiftBtn);
         boolean rightSide = false;
         for (char letter : "zxcvbnm".toCharArray()) {
@@ -1158,7 +1344,7 @@ public final class KeyboardView extends LinearLayout {
             if (split) btn.setSplitSide(rightSide ? 1 : -1);
         }
         addKey(third, "⌫", "⌫", 1.5f,
-                nineKeyHorizontalGap(), nineKeyVerticalGap());
+                qwertyHorizontalGap(), qwertyVerticalGap());
         addView(third, new LayoutParams(-1, 0, 1f));
         typingRowWeights[rowSlot++] = 1f;
         typingRowCount = rowSlot;
@@ -1167,8 +1353,8 @@ public final class KeyboardView extends LinearLayout {
     }
 
     private void addQwertyNumberRow(boolean split, String centerPanel) {
-        int hGap = nineKeyHorizontalGap();
-        int vGap = nineKeyVerticalGap();
+        float hGap = qwertyHorizontalGap();
+        float vGap = qwertyVerticalGap();
         LinearLayout row = new KeyTouchRow(getContext());
         row.setBaselineAligned(false);
         String digits = "1234567890";
@@ -1254,7 +1440,8 @@ public final class KeyboardView extends LinearLayout {
             langKey.setContentDescription("中英文切换，长按切换英文单词或字母模式");
         }
         String spaceCaption = english ? (((OfflineImeService) getContext()).englishWordMode() ? "Space" : "Space·字") : "空格";
-        addKey(r4, spaceCaption, "空格", 5.4f, hGap, vGap);
+        addKey(r4, spaceCaption, "空格", english ? 4.4f : 5.4f, hGap, vGap);
+        if (english) addEnglishWordModeKey(r4, 1f, hGap, vGap);
         addKey(r4, "←", "←", 1.1f, hGap, vGap);
         addKey(r4, "→", "→", 1.1f, hGap, vGap);
         addKey(r4, "撤销", "撤销", 1.4f, hGap, vGap);
@@ -1339,6 +1526,13 @@ public final class KeyboardView extends LinearLayout {
         addSogouBottomRow(false);
     }
 
+    /** Visible quick toggle between English word suggestions and letter input. */
+    private KeyButton addEnglishWordModeKey(LinearLayout row, float weight, float hGap, float vGap) {
+        KeyButton key = addKey(row, "词/字", "英文输入模式", weight, hGap, vGap);
+        key.setContentDescription("切换英文单词联想与逐字母输入");
+        return key;
+    }
+
     private void addSogouBottomRow(boolean english) {
         addSogouBottomRow(english, false);
     }
@@ -1347,8 +1541,8 @@ public final class KeyboardView extends LinearLayout {
         LinearLayout bottom = new KeyTouchRow(getContext());
         bottom.setGravity(Gravity.CENTER);
         bottom.setBaselineAligned(false);
-        int horizontalGap = nineKeyHorizontalGap();
-        int verticalGap = nineKeyVerticalGap();
+        float horizontalGap = qwertyLayout ? qwertyHorizontalGap() : nineKeyHorizontalGap();
+        float verticalGap = qwertyLayout ? qwertyVerticalGap() : nineKeyVerticalGap();
         OfflineImeService service = (OfflineImeService) getContext();
         String editorKind = service.editorLayoutKind();
         String englishShortcut = english && "email".equals(editorKind) ? "@"
@@ -1368,6 +1562,7 @@ public final class KeyboardView extends LinearLayout {
             addKey(bottom, spaceCaption, "空格", 2.4f, horizontalGap, verticalGap);
             String rightPunct = english ? "." : "。";
             addKey(bottom, rightPunct, rightPunct, 1f, horizontalGap, verticalGap);
+            if (english) addEnglishWordModeKey(bottom, 1.1f, horizontalGap, verticalGap);
             KeyButton langKey = addKey(bottom, "中/英", "中英", 1.1f, horizontalGap, verticalGap);
             if (english) {
                 langKey.setLongPressOnlyAction(() -> callback.onKey("英文输入模式"));
@@ -1397,8 +1592,9 @@ public final class KeyboardView extends LinearLayout {
                 addKey(bottom, symLabel, "符号", 10.5f, horizontalGap, verticalGap);
                 addKey(bottom, "123", "123", 10.5f, horizontalGap, verticalGap);
                 addKey(bottom, englishShortcut, englishShortcut, 10f, horizontalGap, verticalGap);
-                addKey(bottom, spaceCaption, "空格", 33f, horizontalGap, verticalGap);
+                addKey(bottom, spaceCaption, "空格", 25f, horizontalGap, verticalGap);
                 addKey(bottom, ".", ".", 10f, horizontalGap, verticalGap);
+                addEnglishWordModeKey(bottom, 8f, horizontalGap, verticalGap);
                 KeyButton langKey = addKey(bottom, "中/英", "中英", 11f, horizontalGap, verticalGap);
                 langKey.setLongPressOnlyAction(() -> callback.onKey("英文输入模式"));
                 langKey.setContentDescription("中英文切换，长按切换英文单词或字母模式");
@@ -1407,9 +1603,10 @@ public final class KeyboardView extends LinearLayout {
                 addKey(bottom, symLabel, "符号", 10.5f, horizontalGap, verticalGap);
                 addKey(bottom, "123", "123", 10.5f, horizontalGap, verticalGap);
                 addKey(bottom, ",", ",", 9.5f, horizontalGap, verticalGap);
-                addKey(bottom, spaceCaption, "空格", 34.5f, horizontalGap, verticalGap);
+                addKey(bottom, spaceCaption, "空格", 26.5f, horizontalGap, verticalGap);
                 KeyButton dot = addKey(bottom, ".", ".", 9.5f, horizontalGap, verticalGap);
                 dot.setSwipeUpSymbol("?", () -> callback.onKey("?"));
+                addEnglishWordModeKey(bottom, 8f, horizontalGap, verticalGap);
                 KeyButton langKey = addKey(bottom, "中/英", "中英", 11f, horizontalGap, verticalGap);
                 langKey.setLongPressOnlyAction(() -> callback.onKey("英文输入模式"));
                 langKey.setContentDescription("中英文切换，长按切换英文单词或字母模式");
@@ -1417,7 +1614,8 @@ public final class KeyboardView extends LinearLayout {
             } else {
                 addKey(bottom, compact ? "符" : "符号", "符号", 12f, horizontalGap, verticalGap);
                 addKey(bottom, "123", "123", 12f, horizontalGap, verticalGap);
-                addKey(bottom, spaceCaption, "空格", 49f, horizontalGap, verticalGap);
+                addKey(bottom, spaceCaption, "空格", 41f, horizontalGap, verticalGap);
+                addEnglishWordModeKey(bottom, 8f, horizontalGap, verticalGap);
                 KeyButton langKey = addKey(bottom, "中/英", "中英", 12f, horizontalGap, verticalGap);
                 langKey.setLongPressOnlyAction(() -> callback.onKey("英文输入模式"));
                 langKey.setContentDescription("中英文切换，长按切换英文单词或字母模式");
@@ -1465,8 +1663,8 @@ public final class KeyboardView extends LinearLayout {
     private void addQwertyInset(LinearLayout row, float weight, boolean rightSide) {
         LayoutParams inset = new LayoutParams(0, 1, weight);
         // Symmetric outer gutter compensation keeps row 2 letter widths identical to row 1.
-        if (rightSide) inset.rightMargin = dp(nineKeyHorizontalGap());
-        else inset.leftMargin = dp(nineKeyHorizontalGap());
+        if (rightSide) inset.rightMargin = dp(qwertyHorizontalGap());
+        else inset.leftMargin = dp(qwertyHorizontalGap());
         row.addView(new View(getContext()), inset);
     }
 
@@ -1476,7 +1674,7 @@ public final class KeyboardView extends LinearLayout {
         boolean shuangpin = !english && ((OfflineImeService) getContext()).isShuangpin();
         if (shuangpin) display = shuangpinHint(letter) + "\n" + display;
         KeyButton button = addKey(row, display, action, 1f,
-                nineKeyHorizontalGap(), nineKeyVerticalGap());
+                qwertyHorizontalGap(), qwertyVerticalGap());
         qwertyLetters.add(button);
         if (!english) {
             button.setInputLetter(letter);
@@ -1554,9 +1752,9 @@ public final class KeyboardView extends LinearLayout {
         if (!mirror) body.addView(ninePathScroll, strip);
         LinearLayout grid = new LinearLayout(getContext());
         grid.setOrientation(VERTICAL);
-        addNineGridRow(grid, new String[]{"1\n@/.", "2\nABC", "3\nDEF"}, new String[]{"标点", "2", "3"}, 0);
-        addNineGridRow(grid, new String[]{"4\nGHI", "5\nJKL", "6\nMNO"}, new String[]{"4", "5", "6"}, 0);
-        addNineGridRow(grid, new String[]{"7\nPQRS", "8\nTUV", "9\nWXYZ"}, new String[]{"7", "8", "9"}, 0);
+        addNineGridRow(grid, NINE_KEY_LABELS[0], new String[]{"标点", "2", "3"}, 0);
+        addNineGridRow(grid, NINE_KEY_LABELS[1], new String[]{"4", "5", "6"}, 0);
+        addNineGridRow(grid, NINE_KEY_LABELS[2], new String[]{"7", "8", "9"}, 0);
         LinearLayout right = new KeyTouchRow(getContext());
         right.setOrientation(VERTICAL);
         addNineSideKey(right, "⌫", "⌫", 1f);
@@ -1571,57 +1769,63 @@ public final class KeyboardView extends LinearLayout {
     }
 
     private ScrollView createNinePathPanel() {
+        final int hGap = nineKeyHorizontalGap();
         final int vGap = nineKeyVerticalGap();
+        final float density = getResources().getDisplayMetrics().density;
         ScrollView scroll = new ScrollView(getContext()) {
-            private boolean tracking;
             @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 int viewport = MeasureSpec.getSize(heightMeasureSpec);
-                if (viewport > 0 && ninePathPanel != null) {
-                    int slotHeight = Math.max(dp(40), viewport / 4);
-                    int keyHeight = Math.max(dp(34), slotHeight - 2 * dp(vGap));
+                int innerViewport = Math.max(0, viewport - 2 * dp(vGap));
+                if (innerViewport > 0 && ninePathPanel != null) {
+                    int slotHeight = Math.max(dp(32), innerViewport / 4);
+                    boolean resized = false;
                     for (NinePathSlot slot : ninePathChoicePool) {
-                        if (slot.quickSymbol && slot.view.getVisibility() == VISIBLE) {
+                        // Pinyin readings and idle shortcuts share the same rail
+                        // geometry: four equal cells fill the height beside the grid.
+                        if (slot.view.getVisibility() == VISIBLE) {
                             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) slot.view.getLayoutParams();
-                            if (lp.height != keyHeight || lp.weight != 0f) {
-                                lp.height = keyHeight;
+                            if (lp.height != slotHeight || lp.weight != 0f) {
+                                lp.height = slotHeight;
                                 lp.weight = 0f;
+                                slot.view.forceLayout();
+                                resized = true;
                             }
                         }
                     }
+                    if (resized) ninePathPanel.forceLayout();
                 }
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             }
             @Override public boolean dispatchTouchEvent(MotionEvent event) {
                 int action = event.getActionMasked();
-                if (action == MotionEvent.ACTION_DOWN) {
-                    tracking = true;
-                    pathTouches++;
+                if (action == MotionEvent.ACTION_DOWN) ninePathTouched = true;
+                boolean handled = super.dispatchTouchEvent(event);
+                if (ninePathTouched && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                        || action == MotionEvent.ACTION_DOWN && !handled)) {
+                    ninePathTouched = false;
+                    post(() -> ((OfflineImeService) getContext()).refreshPinyinPaths());
                 }
-                try { return super.dispatchTouchEvent(event); }
-                finally {
-                    if (tracking && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
-                        tracking = false;
-                        pathTouches = Math.max(0, pathTouches - 1);
-                        post(() -> ((OfflineImeService) getContext()).refreshPinyinPaths());
-                    }
-                }
+                return handled;
             }
         };
         scroll.setFillViewport(true);
-        scroll.setVerticalScrollBarEnabled(true);
-        scroll.setScrollBarStyle(SCROLLBARS_INSIDE_OVERLAY);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(dp(14));
         scroll.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroll.setPadding(dp(hGap), dp(vGap), dp(hGap), dp(vGap));
+        scroll.setClipToPadding(true);
         LinearLayout panel = new LinearLayout(getContext());
         panel.setOrientation(VERTICAL);
         panel.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         panel.setClipToOutline(true);
         GradientDrawable background = new GradientDrawable();
-        background.setColor(Color.TRANSPARENT);
+        background.setColor(theme.isBorderless()
+                ? KeyboardTheme.withAlpha(theme.function, dark ? 0x62 : 0x58) : theme.functionSurface);
         background.setCornerRadius(dp(Math.round(theme.radius)));
+        if (!theme.isBorderless()) background.setStroke(Math.max(1, Math.round(0.6f * density)), theme.keyBorder);
         panel.setBackground(background);
         ninePathPanel = panel;
-        ninePathChoicePool.clear();
-        renderedNinePathInput = null;
         scroll.addView(panel, new ScrollView.LayoutParams(-1, -2));
         scroll.setContentDescription("拼音路径或常用标点，上下滑动浏览");
         return scroll;
@@ -1681,24 +1885,6 @@ public final class KeyboardView extends LinearLayout {
 
     private void enableRepeatDelete(KeyButton button) {
         button.setRepeatDelete(((OfflineImeService) getContext())::beginDeleteRun);
-    }
-
-    private int toolbarIcon(String action) {
-        if ("收起键盘".equals(action)) return R.drawable.ic_toolbar_hide;
-        if ("快捷短语".equals(action)) return R.drawable.ic_toolbar_phrases;
-        if ("日期时间".equals(action)) return R.drawable.ic_toolbar_calendar;
-        if ("设置".equals(action)) return R.drawable.ic_toolbar_settings;
-        if ("符号".equals(action)) return R.drawable.ic_toolbar_symbols;
-        if ("😊".equals(action)) return R.drawable.ic_toolbar_emoji;
-        if ("剪贴板".equals(action)) return R.drawable.ic_toolbar_clipboard;
-        if ("手写".equals(action)) return R.drawable.ic_toolbar_handwriting;
-        if ("语音".equals(action)) return R.drawable.ic_toolbar_voice;
-        if ("键盘布局".equals(action)) return R.drawable.ic_toolbar_keyboard;
-        if ("工具".equals(action)) return R.drawable.ic_toolbar_edit;
-        if ("字".equals(action)) return R.drawable.ic_toolbar_keyboard;
-        if ("9键".equals(action)) return R.drawable.ic_toolbar_nine;
-        if ("符".equals(action) || "ABC".equals(action)) return R.drawable.ic_toolbar_keyboard;
-        return R.drawable.ic_toolbar_tools;
     }
 
     private void showDateTimeMenu(View anchor) {
@@ -1767,6 +1953,7 @@ public final class KeyboardView extends LinearLayout {
         privacyToggle.setContentDescription(privacy ? "关闭隐私模式" : "开启隐私模式");
         scroll.addView(choices, new ScrollView.LayoutParams(-1, -2));
         addView(scroll, new LayoutParams(-1, 0, 1f));
+        animatePanelIn(scroll);
         addLayoutChooserFooter();
     }
 
@@ -1827,7 +2014,10 @@ public final class KeyboardView extends LinearLayout {
         card.setBackground(layoutChooserBackground(selected));
         card.setContentDescription(title + "，" + subtitle + "，"
                 + (selected ? "当前布局" : "点击切换"));
-        card.setOnClickListener(view -> callback.onKey(selected ? "返回" : action));
+        card.setOnClickListener(view -> {
+            if (hardwareCompactMode) callback.onKey("展开软键盘");
+            callback.onKey(selected ? "返回" : action);
+        });
 
         LinearLayout titleRow = new LinearLayout(getContext());
         titleRow.setOrientation(HORIZONTAL); titleRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1866,69 +2056,58 @@ public final class KeyboardView extends LinearLayout {
     }
 
     private void renderPinyinPaths(OfflineImeService.Mode mode, String input) {
-        // Nine-key choices belong to the keyboard's side panel; no extra header
-        // row is added while composing, so key heights remain stable.
-        if (mode != OfflineImeService.Mode.NINE || candidateListShown || pathTouches > 0) return;
+        if (mode != OfflineImeService.Mode.NINE || ninePathPanel == null || ninePathTouched) return;
         OfflineImeService service = (OfflineImeService) getContext();
-        if (input.isEmpty() || service.candidateSurfaceReady()) {
-            renderNinePathChoices(input);
-            renderedPathMode = mode;
-            renderedPathInput = input;
-        } else if (renderedPathInput.isEmpty() || renderedPathMode != mode) {
-            for (NinePathSlot slot : ninePathChoicePool) slot.view.setVisibility(GONE);
-        }
-    }
-
-    private void renderNinePathChoices(String input) {
-        if (ninePathPanel == null || ninePathScroll == null
-                || ninePathScroll.getParent() == null) return;
-        String value = input == null ? "" : input;
-        setNinePathPanelFillViewport(false);
-        OfflineImeService service = (OfflineImeService) getContext();
-        PinyinPathEditor.Segment focus = service.focusedPinyinSegment();
+        PinyinPathEditor.Segment focus = !input.isEmpty() && service.candidateSurfaceReady()
+                ? service.focusedPinyinSegment() : null;
         int slotIndex = 0;
-        int focusStart = focus == null ? -1 : focus.start;
-        if (value.isEmpty()) {
-            for (String symbol : NINE_IDLE_SYMBOLS) {
-                bindNineSymbolSlot(slotIndex++, symbol);
-            }
-        } else {
+        int focusStart = -1;
+        if (focus != null) {
             java.util.Map<String, PinyinPathEditor.Segment> choices = new java.util.TreeMap<>(PinyinDisplayOrder.READINGS);
-            for (PinyinPathEditor.Segment option : service.ninePinyinChoiceSegments())
+            for (PinyinPathEditor.Segment option : service.ninePinyinChoiceSegments(focus))
                 for (String reading : service.pinyinSyllableChoices(option)) choices.putIfAbsent(reading, option);
             for (java.util.Map.Entry<String, PinyinPathEditor.Segment> choice : choices.entrySet()) {
                 String reading = choice.getKey(); PinyinPathEditor.Segment option = choice.getValue();
                 boolean selected = service.pinyinReadingSelected(option, reading);
                 bindNinePathSlot(slotIndex++, reading,
-                        "选择音节:" + value + ":" + option.start + ":" + option.end + ":" + reading,
+                        "选择音节:" + input + ":" + option.start + ":" + option.end + ":" + reading,
                         selected, "选择读音 " + reading + "，按长度和字母排序");
+            }
+            if (slotIndex > 0) focusStart = focus.start;
+        }
+        if (slotIndex == 0) {
+            if (ninePathChoicePool.isEmpty() || !ninePathChoicePool.get(0).quickSymbol) {
+                for (String symbol : NINE_IDLE_SYMBOLS) bindNineSymbolSlot(slotIndex++, symbol);
+            } else {
+                slotIndex = NINE_IDLE_SYMBOLS.length;
             }
         }
         for (int i = slotIndex; i < ninePathChoicePool.size(); i++)
             ninePathChoicePool.get(i).view.setVisibility(GONE);
-        if (!value.equals(renderedNinePathInput) || focusStart != renderedNineFocusStart)
-            if (ninePathScroll.getScrollY() != 0) ninePathScroll.scrollTo(0, 0);
-        renderedNinePathInput = value;
+        if ((!input.equals(renderedNinePathInput) || focusStart != renderedNineFocusStart)
+                && ninePathScroll.getScrollY() != 0) ninePathScroll.scrollTo(0, 0);
+        renderedNinePathInput = input;
         renderedNineFocusStart = focusStart;
     }
 
     private void bindNinePathSlot(int index, CharSequence label, String action, boolean selected, String description) {
         NinePathSlot slot = ensureNinePathSlot(index);
         slot.quickSymbol = false;
+        slot.view.setOpticalCentering(false);
         slot.action = action;
-        slot.view.setMinimumHeight(dp(40));
-        setNinePathSlotSize(slot, -2, dp(2), 0f);
-        slot.view.setSingleLine(true);
-        slot.view.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        slot.view.setIncludeFontPadding(false);
+        slot.view.setMinimumHeight(0);
+        int viewport = ninePathScroll.getHeight() - ninePathScroll.getPaddingTop() - ninePathScroll.getPaddingBottom();
+        // Match the idle rail: each reading fills one quarter of the rail height,
+        // so four pinyin choices line up exactly with four grid cells.
+        setNinePathSlotSize(slot, viewport > 0 ? Math.max(dp(32), viewport / 4) : dp(44), 0, 0f);
         slot.view.setTextSize(14);
         slot.view.setPadding(dp(2), dp(5), dp(2), dp(5));
         slot.view.setText(label); slot.label = label.toString();
-        slot.view.setTypeface(android.graphics.Typeface.DEFAULT,
+        slot.view.setTypeface(theme.keyTypeface(),
                 selected ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
         fitNinePathLabel(slot);
         int textColor = selected ? theme.accent : theme.text;
-        int backgroundColor = selected ? blendColor(theme.key, theme.accent, dark ? 0.24f : 0.12f) : Color.TRANSPARENT;
+        int backgroundColor = selected ? blendColor(theme.key, theme.accent, dark ? 0.24f : 0.14f) : Color.TRANSPARENT;
         if (selected != slot.selected || textColor != slot.textColor) {
             slot.view.setTextColor(textColor);
             slot.textColor = textColor;
@@ -1941,8 +2120,8 @@ public final class KeyboardView extends LinearLayout {
         if (!slot.hasStyle || backgroundColor != slot.backgroundColor) {
             android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
             states.addState(new int[]{android.R.attr.state_pressed},
-                    roundRect(blendColor(theme.key, theme.accent, dark ? 0.28f : 0.12f), UiTokens.RADIUS_CONTROL));
-            states.addState(new int[]{}, roundRect(backgroundColor, UiTokens.RADIUS_CONTROL));
+                    roundRect(blendColor(theme.key, theme.accent, dark ? 0.28f : 0.14f), 8));
+            states.addState(new int[]{}, roundRect(backgroundColor, 8));
             slot.view.setBackground(states);
             slot.backgroundColor = backgroundColor;
             slot.hasStyle = true;
@@ -1957,37 +2136,33 @@ public final class KeyboardView extends LinearLayout {
         boolean styleChanged = !slot.hasStyle || !slot.quickSymbol
                 || slot.backgroundColor != theme.function;
         slot.quickSymbol = true;
+        slot.view.setOpticalCentering(true);
         AccessibilitySupport.selected(slot.view, false);
         slot.selected = false;
         if (!symbol.equals(slot.label)) {
             slot.view.setText(symbol);
             slot.label = symbol;
         }
-        slot.view.setTextSize(16);
+        slot.view.setTextSize(17);
+        slot.view.setTypeface(theme.keyTypeface());
         slot.view.setMinimumHeight(0);
         slot.view.setTextColor(theme.text);
         slot.textColor = theme.text;
         slot.view.setPadding(dp(2), 0, dp(2), 0);
-        slot.view.setSingleLine(true);
-        slot.view.setIncludeFontPadding(false);
-        // Idle shortcuts size to 4 visible keys per viewport in ninePathScroll.onMeasure,
-        // allowing smooth scrolling to reveal secondary Chinese punctuation.
-        setNinePathSlotSize(slot, dp(44), dp(nineKeyVerticalGap()), 0f);
+        // Idle shortcuts sit inside the unified rail container with flush hairline dividers.
+        int viewport = ninePathScroll.getHeight() - ninePathScroll.getPaddingTop() - ninePathScroll.getPaddingBottom();
+        setNinePathSlotSize(slot, viewport > 0 ? Math.max(dp(32), viewport / 4) : dp(44), 0, 0f);
         String description = "插入快捷符号 " + symbol;
         if (!description.equals(slot.description)) {
             slot.view.setContentDescription(description);
             slot.description = description;
         }
         if (styleChanged) {
-            GradientDrawable background = new GradientDrawable();
-            background.setColor(theme.function);
-            background.setCornerRadius(dp(Math.round(theme.radius)));
-            android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
-            states.addState(new int[]{android.R.attr.state_pressed},
-                    roundRect(blendColor(theme.function, theme.accent, dark ? 0.28f : 0.16f),
-                            Math.round(theme.radius)));
-            states.addState(new int[]{}, background);
-            slot.view.setBackground(states);
+            float density = getResources().getDisplayMetrics().density;
+            int pressedBg = blendColor(theme.function, theme.accent, dark ? 0.28f : 0.16f);
+            int dividerColor = KeyboardTheme.withAlpha(theme.text, dark ? 0x20 : 0x16);
+            boolean showDivider = index + 1 < NINE_IDLE_SYMBOLS.length;
+            slot.view.setBackground(new RailSlotDrawable(pressedBg, dividerColor, showDivider, density));
             slot.backgroundColor = theme.function;
             slot.hasStyle = true;
         }
@@ -1998,14 +2173,15 @@ public final class KeyboardView extends LinearLayout {
         while (ninePathChoicePool.size() <= index) {
             TouchTrackingTextView view = new TouchTrackingTextView(getContext());
             view.setGravity(Gravity.CENTER);
-            view.setSingleLine(false);
+            view.setMaxLines(1);
+            view.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            view.setIncludeFontPadding(false);
             view.setPadding(dp(4), dp(3), dp(4), dp(3));
             NinePathSlot slot = new NinePathSlot(view);
             view.addOnLayoutChangeListener((changed, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
                 if (right - left != oldRight - oldLeft && !slot.quickSymbol) fitNinePathLabel(slot);
             });
             view.setTouchObserver(event -> {
-                trackPathTouch(event);
                 if (event.getActionMasked() == MotionEvent.ACTION_DOWN)
                     slot.pressedAction = slot.quickSymbol ? slot.label : slot.action;
                 else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) slot.pressedAction = null;
@@ -2036,18 +2212,9 @@ public final class KeyboardView extends LinearLayout {
         slot.view.setTextSize(measured > width ? Math.max(11, 14 * width / measured) : 14);
     }
 
-    private void setNinePathPanelFillViewport(boolean fill) {
-        ViewGroup.LayoutParams params = ninePathPanel.getLayoutParams();
-        int height = fill ? -1 : -2;
-        if (params != null && params.height != height) {
-            params.height = height;
-            ninePathPanel.setLayoutParams(params);
-        }
-    }
-
     private void setNinePathSlotSize(NinePathSlot slot, int height, int verticalMargin, float weight) {
         LayoutParams params = (LayoutParams) slot.view.getLayoutParams();
-        int horizontalMargin = dp(nineKeyHorizontalGap());
+        int horizontalMargin = slot.quickSymbol ? 0 : dp(3);
         if (params.height != height || params.leftMargin != horizontalMargin
                 || params.topMargin != verticalMargin || params.rightMargin != horizontalMargin
                 || params.bottomMargin != verticalMargin || params.weight != weight) {
@@ -2069,7 +2236,7 @@ public final class KeyboardView extends LinearLayout {
 
     public void showCandidatePage(OfflineImeService.Mode mode, String input,
                                   List<PinyinDictionary.Entry> words, int requestedPage) {
-        if (candidateListShown && (pathTouches > 0 || expandedCandidatesTouched || activeMenu != null)) {
+        if (candidateListShown && (expandedCandidatesTouched || activeMenu != null)) {
             expandedPageRefreshPending = true;
             return;
         }
@@ -2080,7 +2247,6 @@ public final class KeyboardView extends LinearLayout {
         if (candidateListShown && sameSelection && words == expandedCandidateWords
                 && expandedCandidatesScroll != null && expandedCandidateStyleRevision == styleRevision) {
             expandedPageRefreshPending = false;
-            renderPinyinPaths(mode, input);
             return;
         }
         int previousScrollY = expandedCandidatesScroll == null || !sameSelection
@@ -2098,8 +2264,6 @@ public final class KeyboardView extends LinearLayout {
         removeRows();
         expandedCandidateKey = pageKey;
         expandedCandidateStyleRevision = styleRevision;
-        renderPinyinPaths(mode, input);
-
         int count = words == null ? 0 : words.size();
         ArrayList<Integer> order = new ArrayList<>(count);
         for (int i = 0; i < count; i++) order.add(i);
@@ -2145,6 +2309,7 @@ public final class KeyboardView extends LinearLayout {
         removeRows();
         editorPanel = new EditorPanelView(getContext(), theme, callback, this::showCardMenu, styleRevision);
         addView(editorPanel, new LayoutParams(-1, 0, 1f));
+        animatePanelIn(editorPanel);
         editorPanel.updateActionStates(service.selectionActive(), service.hasEditorSelection());
     }
 
@@ -2158,6 +2323,7 @@ public final class KeyboardView extends LinearLayout {
         ClipboardPanel panel = new ClipboardPanel(getContext(), callback, theme, dark,
                 this::showCardMenu, () -> browsingPanelExpanded, this::toggleBrowsingPanelExpanded);
         addView(panel, new LayoutParams(-1, 0, 1f));
+        animatePanelIn(panel);
         return panel;
     }
     public void showClipboardHistory(List<ClipboardHistoryStore.Entry> values, String filter,
@@ -2191,6 +2357,7 @@ public final class KeyboardView extends LinearLayout {
             voicePanel = new VoicePanelView(getContext(), theme, callback, styleRevision,
                     bottomKeyHeight(), nineKeyHorizontalGap(), nineKeyVerticalGap());
             addView(voicePanel, new LayoutParams(-1, 0, 1f));
+            animatePanelIn(voicePanel);
         }
         voicePanel.update(status, preview, finishing, paused, audioLevel, elapsedMs,
                 segmentCommitMode, draftPreview, quickSendLabel);
@@ -2252,7 +2419,7 @@ public final class KeyboardView extends LinearLayout {
         final LinearLayout bottom = new KeyTouchRow(getContext());
         final TextView status = new TextView(getContext());
         final TextView modeToggle, splitButton, sizeToggle, editToggle;
-        final KeyButton eraseKey, enterKey;
+        KeyButton eraseKey, enterKey;
         List<String> choices = java.util.Collections.emptyList();
         String draft = "";
         boolean editing;
@@ -2287,16 +2454,11 @@ public final class KeyboardView extends LinearLayout {
             });
 
             bottom.setGravity(Gravity.CENTER);
-            eraseKey = addKey(bottom, "撤一笔", "手写删除", 1.15f);
-            addKey(bottom, "清空", "清空手写", 0.9f);
-            addKey(bottom, "返回", "返回手写", 0.9f);
-            addKey(bottom, "空格", "空格", 1.2f);
-            enterKey = addKey(bottom, "确认", "回车手写", 1.05f);
-            enterKey.setEmphasized(theme);
-
             addView(controls, new LayoutParams(-1, dp(38)));
             addView(resultBar, new LayoutParams(-1, dp(44)));
-            addView(pad, new LayoutParams(-1, 0, 1f));
+            LayoutParams padParams = new LayoutParams(-1, 0, 1f);
+            padParams.setMargins(dp(6), dp(4), dp(6), dp(4));
+            addView(pad, padParams);
             addView(bottom, new LayoutParams(-1, unifiedBottomKeyHeight()));
         }
 
@@ -2313,6 +2475,14 @@ public final class KeyboardView extends LinearLayout {
                 splitButton.setTextColor(controlColor);
                 sizeToggle.setTextColor(controlColor);
                 editToggle.setTextColor(controlColor);
+                bottom.removeAllViews();
+                eraseKey = addKey(bottom, "撤一笔", "手写删除", 1.15f);
+                addKey(bottom, "清空", "清空手写", 0.9f);
+                addKey(bottom, "返回", "返回手写", 0.9f);
+                addKey(bottom, "空格", "空格", 1.2f);
+                enterKey = addKey(bottom, "确认", "回车手写", 1.05f);
+                enterKey.setActionIcon(R.drawable.ic_key_enter, "确认");
+                enterKey.setEmphasized();
                 bindChoices();
             }
             updateControls();
@@ -2361,7 +2531,7 @@ public final class KeyboardView extends LinearLayout {
             eraseKey.setContentDescription(hasInk || creatingWord ? "撤销上一笔" : "删除光标前的文字");
             eraseKey.setEnabled(hasInk || !creatingWord);
             String action = hasInk ? "确认" : ((OfflineImeService) getContext()).editorActionLabel();
-            enterKey.setText(action);
+            enterKey.setActionCaption(action);
             enterKey.setContentDescription(hasInk ? "确认手写候选" : action);
         }
 
@@ -2450,6 +2620,7 @@ public final class KeyboardView extends LinearLayout {
     private EmojiGridAdapter emojiGrid;
     private TextView emojiEmpty;
     private ScrollView emojiCategories;
+    private android.widget.HorizontalScrollView emojiAuxBar;
     private final java.util.Map<String, TextView> emojiCategoryTabs = new java.util.LinkedHashMap<>();
 
     private android.content.SharedPreferences emojiPreferences() {
@@ -2482,6 +2653,14 @@ public final class KeyboardView extends LinearLayout {
         emojiCategories = buildEmojiCategoryRail(selectedEmojiCategory);
         body.addView(emojiCategories, new LayoutParams(dp(48), -1));
 
+        LinearLayout rightPane = new LinearLayout(getContext());
+        rightPane.setOrientation(VERTICAL);
+        emojiAuxBar = new android.widget.HorizontalScrollView(getContext());
+        emojiAuxBar.setHorizontalScrollBarEnabled(false);
+        emojiAuxBar.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+        emojiAuxBar.setVisibility(GONE);
+        rightPane.addView(emojiAuxBar, new LayoutParams(-1, dp(34)));
+
         FrameLayout contentHost = new FrameLayout(getContext());
         emojiEmpty = new TextView(getContext());
         emojiEmpty.setGravity(Gravity.CENTER);
@@ -2502,8 +2681,10 @@ public final class KeyboardView extends LinearLayout {
                 updateEmojiItems(true);
             }
         });
-        body.addView(contentHost, new LayoutParams(0, -1, 1f));
+        rightPane.addView(contentHost, new LayoutParams(-1, 0, 1f));
+        body.addView(rightPane, new LayoutParams(0, -1, 1f));
         addView(body, new LayoutParams(-1, 0, 1f));
+        animatePanelIn(body);
 
         emojiPanelShown = true;
         emojiPanelSurfaceKey = renderedSurfaceKey;
@@ -2531,11 +2712,64 @@ public final class KeyboardView extends LinearLayout {
 
     void refreshEmojiItems() { updateEmojiItems(true); }
 
+    void onEmojiCommitted(boolean skinToneChanged) {
+        // Keep the "最近" grid stable during rapid repeated taps; skin-tone changes still refresh immediately.
+        if (skinToneChanged) updateEmojiItems(true);
+    }
+
+    private void updateEmojiAuxBar(boolean searching) {
+        if (emojiAuxBar == null) return;
+        emojiAuxBar.removeAllViews();
+        boolean editable = ((OfflineImeService) getContext()).mayRememberEdit();
+        boolean showCustomAction = !searching && !emojiMarkers && editable
+                && ("收藏".equals(selectedEmojiCategory) || "颜文字".equals(selectedEmojiCategory));
+        if (!searching && !showCustomAction) {
+            emojiAuxBar.setVisibility(GONE);
+            return;
+        }
+        LinearLayout chips = new LinearLayout(getContext());
+        chips.setOrientation(HORIZONTAL);
+        chips.setGravity(Gravity.CENTER_VERTICAL);
+        chips.setPadding(dp(4), dp(2), dp(4), dp(2));
+        if (searching) {
+            for (String tag : EmojiCatalog.SEARCH_HOT_TAGS) {
+                boolean active = tag.equals(shownEmojiQuery);
+                TextView chip = new TextView(getContext());
+                chip.setText(tag);
+                chip.setTextSize(12);
+                chip.setGravity(Gravity.CENTER);
+                chip.setPadding(dp(10), 0, dp(10), 0);
+                chip.setTextColor(active ? theme.accent : theme.text);
+                chip.setBackground(roundRect(active
+                        ? blendColor(theme.key, theme.accent, dark ? 0.24f : 0.14f) : theme.key, 12));
+                chip.setOnClickListener(v -> callback.onKey("快捷搜索表情:" + tag));
+                LayoutParams lp = new LayoutParams(-2, dp(26));
+                lp.setMargins(dp(2), 0, dp(2), 0);
+                chips.addView(chip, lp);
+            }
+        } else {
+            TextView addBtn = new TextView(getContext());
+            addBtn.setText("+ 添加自定义表情 / 颜文字");
+            addBtn.setTextSize(12);
+            addBtn.setGravity(Gravity.CENTER);
+            addBtn.setPadding(dp(12), 0, dp(12), 0);
+            addBtn.setTextColor(theme.accent);
+            addBtn.setBackground(roundRect(blendColor(theme.key, theme.accent, dark ? 0.22f : 0.12f), 12));
+            addBtn.setOnClickListener(v -> callback.onKey("添加自定义表情"));
+            LayoutParams lp = new LayoutParams(-2, dp(26));
+            lp.setMargins(dp(2), 0, dp(2), 0);
+            chips.addView(addBtn, lp);
+        }
+        emojiAuxBar.addView(chips, new android.widget.HorizontalScrollView.LayoutParams(-2, -1));
+        emojiAuxBar.setVisibility(VISIBLE);
+    }
+
     private void updateEmojiItems(boolean keepScroll) {
         if (emojiContent == null || emojiGrid == null) return;
         int first = keepScroll ? emojiContent.getFirstVisiblePosition() : 0;
         int top = keepScroll && emojiContent.getChildCount() > 0 ? emojiContent.getChildAt(0).getTop() : 0;
         boolean searching = !shownEmojiQuery.isEmpty() && !emojiMarkers;
+        updateEmojiAuxBar(searching);
         for (var entry : emojiCategoryTabs.entrySet()) {
             boolean active = !searching && entry.getKey().equals(selectedEmojiCategory);
             TextView tab = entry.getValue();
@@ -2551,6 +2785,8 @@ public final class KeyboardView extends LinearLayout {
         if (emojiCategories != null) emojiCategories.setVisibility(emojiMarkers ? GONE : VISIBLE);
 
         EmojiCatalog catalog = EmojiCatalog.get(getContext());
+        android.content.SharedPreferences prefs = emojiPreferences();
+        boolean legacy = renderSettings.getBoolean("emoji_legacy_markers", false);
         List<String> values;
         if (emojiMarkers) {
             values = java.util.Arrays.asList(WeChatEmojiCatalog.values());
@@ -2558,13 +2794,36 @@ public final class KeyboardView extends LinearLayout {
             boolean chinese = shownEmojiQuery.codePoints().anyMatch(code -> Character.UnicodeScript.of(code)
                     == Character.UnicodeScript.HAN);
             String query = chinese ? HanConverter.get(getContext()).toSimplified(shownEmojiQuery) : shownEmojiQuery;
-            values = EmojiSearch.find(catalog, query);
-        } else if ("最近".equals(selectedEmojiCategory) || "收藏".equals(selectedEmojiCategory)) {
-            boolean recent = "最近".equals(selectedEmojiCategory);
-            values = recent ? EmojiPreferences.recent(emojiPreferences()) : EmojiPreferences.favorites(emojiPreferences());
-            boolean legacy = renderSettings.getBoolean("emoji_legacy_markers", false);
-            values.removeIf(glyph -> (!legacy && WeChatEmojiCatalog.contains(glyph)) || !EmojiCatalog.visible(glyph));
-            if (recent && values.isEmpty()) values = catalog.values(selectedEmojiCategory);
+            values = EmojiSearch.find(catalog, prefs, query, legacy);
+        } else if ("最近".equals(selectedEmojiCategory)) {
+            values = new java.util.ArrayList<>();
+            java.util.HashSet<String> seenBases = new java.util.HashSet<>();
+            for (String glyph : EmojiPreferences.recent(prefs)) {
+                if (!legacy && WeChatEmojiCatalog.contains(glyph)) continue;
+                if (!EmojiCatalog.visible(glyph) && !EmojiPreferences.isCustomEntry(prefs, glyph)) continue;
+                String base = catalog.base(glyph);
+                if (seenBases.add(base)) values.add(base);
+            }
+            if (values.size() < 24) {
+                for (String fallback : catalog.values("最近")) {
+                    if (seenBases.add(catalog.base(fallback))) values.add(fallback);
+                    if (values.size() >= 30) break;
+                }
+            }
+        } else if ("收藏".equals(selectedEmojiCategory)) {
+            List<String> custom = EmojiPreferences.customEntries(prefs);
+            List<String> favorites = EmojiPreferences.favorites(prefs);
+            favorites.removeIf(glyph -> (!legacy && WeChatEmojiCatalog.contains(glyph))
+                    || (!EmojiCatalog.visible(glyph) && !custom.contains(glyph)));
+            values = new java.util.ArrayList<>();
+            if (!custom.isEmpty()) {
+                values.add(EmojiCatalog.SECTION_PREFIX + "自定义");
+                values.addAll(custom);
+            }
+            if (!favorites.isEmpty()) {
+                if (!custom.isEmpty()) values.add(EmojiCatalog.SECTION_PREFIX + "收藏");
+                for (String fav : favorites) if (!custom.contains(fav)) values.add(fav);
+            }
         } else {
             values = catalog.values(selectedEmojiCategory);
         }
@@ -2584,25 +2843,48 @@ public final class KeyboardView extends LinearLayout {
 
     private void showEmojiMenu(View anchor, String glyph) {
         EmojiCatalog catalog = EmojiCatalog.get(getContext());
+        android.content.SharedPreferences prefs = emojiPreferences();
         List<String> tones = catalog.skinTones(glyph);
         boolean editable = ((OfflineImeService) getContext()).mayRememberEdit();
         if (tones.isEmpty() && !editable) return;
         RoundedCardPopup menu = RoundedCardPopup.keyboard(getContext(), catalog.description(glyph), theme);
-        String preferred = EmojiPreferences.preferred(emojiPreferences(), catalog, glyph);
+        String preferred = EmojiPreferences.preferred(prefs, catalog, glyph);
         for (String tone : tones) {
             menu.item(tone, catalog.description(tone), null, tone.equals(preferred), false,
                     () -> callback.onKey("表情肤色:" + tone));
         }
         if (editable) {
-            List<String> favorites = EmojiPreferences.favorites(emojiPreferences());
-            int index = favorites.indexOf(glyph);
-            menu.item(index < 0 ? "收藏" : "取消收藏", null, null, false, false,
-                    () -> callback.onKey("收藏表情:" + glyph));
-            if ("收藏".equals(selectedEmojiCategory) && shownEmojiQuery.isEmpty()) {
-                if (index > 0) menu.item("向前移动", null, null, false, false,
-                        () -> callback.onKey("表情前移:" + glyph));
-                if (index >= 0 && index + 1 < favorites.size()) menu.item("向后移动", null, null, false, false,
-                        () -> callback.onKey("表情后移:" + glyph));
+            boolean isCustom = EmojiPreferences.isCustomEntry(prefs, glyph);
+            if (!isCustom) {
+                List<String> favorites = EmojiPreferences.favorites(prefs);
+                int index = favorites.indexOf(glyph);
+                menu.item(index < 0 ? "收藏" : "取消收藏", null, null, false, false,
+                        () -> callback.onKey("收藏表情:" + glyph));
+                if ("收藏".equals(selectedEmojiCategory) && shownEmojiQuery.isEmpty()) {
+                    if (index > 0) menu.item("向前移动", null, null, false, false,
+                            () -> callback.onKey("表情前移:" + glyph));
+                    if (index >= 0 && index + 1 < favorites.size()) menu.item("向后移动", null, null, false, false,
+                            () -> callback.onKey("表情后移:" + glyph));
+                }
+            } else {
+                menu.item("删除自定义表情", null, null, false, true,
+                        () -> callback.onKey("删除自定义表情:" + glyph));
+            }
+            if ("最近".equals(selectedEmojiCategory) && shownEmojiQuery.isEmpty()) {
+                String base = catalog.base(glyph);
+                boolean inRecent = false;
+                for (String item : EmojiPreferences.recent(prefs)) {
+                    if (item.equals(glyph) || catalog.base(item).equals(base)) { inRecent = true; break; }
+                }
+                if (inRecent) {
+                    menu.item("从最近移除", null, null, false, false,
+                            () -> callback.onKey("移除最近表情:" + glyph));
+                }
+            }
+            if ("收藏".equals(selectedEmojiCategory) || "颜文字".equals(selectedEmojiCategory)
+                    || "组合".equals(selectedEmojiCategory)) {
+                menu.item("添加自定义表情", null, null, false, false,
+                        () -> callback.onKey("添加自定义表情"));
             }
         }
         showCardMenu(anchor, menu);
@@ -2612,44 +2894,55 @@ public final class KeyboardView extends LinearLayout {
         toolbarRenderKey = null;
         toolbarRow.removeAllViews();
         toolbarRow.setPadding(dp(2), 0, dp(2), 0);
-        toolbarRow.setBackgroundColor(theme.background);
+        toolbarRow.setBackgroundColor(Color.TRANSPARENT);
         header.setVisibility(VISIBLE);
         header.setToolbarVisibility(VISIBLE);
         header.applyHeight(dp(42));
         LinearLayout row = new KeyTouchRow(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
         boolean searching = !shownEmojiQuery.isEmpty() && !emojiMarkers;
+        int expandIcon = browsingPanelExpanded ? R.drawable.ic_panel_collapse : R.drawable.ic_panel_expand;
         if (searching) {
             LinearLayout chip = new LinearLayout(getContext());
             chip.setOrientation(HORIZONTAL);
             chip.setGravity(Gravity.CENTER_VERTICAL);
-            chip.setBackground(roundRect(theme.key, 10));
+            chip.setBackground(roundRect(theme.key, 12));
+            ImageView searchIcon = new ImageView(getContext());
+            searchIcon.setImageResource(R.drawable.ic_panel_search);
+            searchIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            searchIcon.setColorFilter(theme.toolbarIcon, android.graphics.PorterDuff.Mode.SRC_IN);
+            searchIcon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LayoutParams searchIconLp = new LayoutParams(dp(16), dp(16));
+            searchIconLp.setMargins(dp(8), 0, dp(2), 0);
+            chip.addView(searchIcon, searchIconLp);
             TextView queryText = new TextView(getContext());
-            queryText.setText(getContext().getString(R.string.panel_search_query, shownEmojiQuery));
+            queryText.setText(shownEmojiQuery);
             queryText.setTextSize(13);
             queryText.setTextColor(theme.text);
             queryText.setSingleLine(true);
             queryText.setEllipsize(android.text.TextUtils.TruncateAt.END);
             queryText.setGravity(Gravity.CENTER_VERTICAL);
-            queryText.setPadding(dp(8), 0, dp(4), 0);
+            queryText.setPadding(dp(4), 0, dp(4), 0);
             queryText.setContentDescription("搜索表情，当前：" + shownEmojiQuery);
             queryText.setOnClickListener(v -> callback.onKey("搜索表情"));
             chip.addView(queryText, new LayoutParams(0, -1, 1f));
-            TextView clear = new TextView(getContext());
-            clear.setText("×");
-            clear.setTextSize(18);
-            clear.setTextColor(blendColor(theme.text, theme.key, 0.25f));
-            clear.setGravity(Gravity.CENTER);
+            ImageView clear = new ImageView(getContext());
+            clear.setImageResource(R.drawable.ic_panel_close);
+            clear.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            clear.setPadding(dp(7), dp(7), dp(7), dp(7));
+            clear.setColorFilter(theme.toolbarIcon, android.graphics.PorterDuff.Mode.SRC_IN);
             clear.setContentDescription("清除表情搜索");
             clear.setOnClickListener(v -> callback.onKey("清除表情搜索"));
             chip.addView(clear, new LayoutParams(dp(30), -1));
             LayoutParams chipLp = new LayoutParams(0, dp(32), 1f);
             chipLp.setMargins(dp(4), 0, dp(4), 0);
             row.addView(chip, chipLp);
-            addFixedCompactPanelCell(row, browsingPanelExpanded ? "⤡" : "⤢",
+            addFixedCompactPanelIconCell(row, expandIcon,
                     browsingPanelExpanded ? "恢复默认面板高度" : "展开面板高度",
-                    browsingPanelExpanded, 15, 36, this::toggleBrowsingPanelExpanded);
-            addFixedCompactPanelCell(row, "⌫", "退格", false, 20, 38, () -> callback.onKey("⌫"));
+                    browsingPanelExpanded, 36, this::toggleBrowsingPanelExpanded);
+            View deleteCell = addFixedCompactPanelIconCell(row, R.drawable.ic_key_backspace,
+                    "退格", false, 38, () -> callback.onKey("⌫"));
+            bindRepeatDelete(deleteCell);
             addFixedCompactPanelCell(row, "返回", "返回键盘", false, 13, 44, () -> callback.onKey("返回表情"));
         } else {
             for (String action : new String[]{"符号", "剪贴板"})
@@ -2662,13 +2955,44 @@ public final class KeyboardView extends LinearLayout {
                 addCompactPanelCell(row, "Emoji", "系统表情", !emojiMarkers, 12, () -> callback.onKey("表情样式:system"));
                 addCompactPanelCell(row, "黄脸", "黄脸文字标记", emojiMarkers, 12, () -> callback.onKey("表情样式:wechat"));
             }
-            addCompactPanelCell(row, browsingPanelExpanded ? "⤡" : "⤢",
+            addCompactPanelIconCell(row, expandIcon,
                     browsingPanelExpanded ? "恢复默认面板高度" : "展开面板高度",
-                    browsingPanelExpanded, 15, this::toggleBrowsingPanelExpanded);
-            addCompactPanelCell(row, "⌫", "退格", false, 20, () -> callback.onKey("⌫"));
+                    browsingPanelExpanded, this::toggleBrowsingPanelExpanded);
+            View deleteCell = addCompactPanelIconCell(row, R.drawable.ic_key_backspace,
+                    "退格", false, () -> callback.onKey("⌫"));
+            bindRepeatDelete(deleteCell);
             addCompactPanelCell(row, "返回", "返回键盘", false, 13, () -> callback.onKey("返回表情"));
         }
         toolbarRow.addView(row, new LayoutParams(-1, -1));
+    }
+
+    private View addCompactPanelIconCell(LinearLayout row, int drawableRes, String description,
+                                         boolean active, Runnable action) {
+        return addCompactPanelIconCell(row, drawableRes, description, active, action, new LayoutParams(0, -1, 1f));
+    }
+
+    private View addFixedCompactPanelIconCell(LinearLayout row, int drawableRes, String description,
+                                              boolean active, int widthDp, Runnable action) {
+        return addCompactPanelIconCell(row, drawableRes, description, active, action, new LayoutParams(dp(widthDp), -1));
+    }
+
+    private View addCompactPanelIconCell(LinearLayout row, int drawableRes, String description,
+                                         boolean active, Runnable action, LayoutParams cellParams) {
+        FrameLayout cell = new FrameLayout(getContext());
+        cell.setContentDescription(description);
+        AccessibilitySupport.selected(cell, active);
+        cell.setOnClickListener(v -> action.run());
+        ImageView icon = new ImageView(getContext());
+        icon.setImageResource(drawableRes);
+        icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        icon.setPadding(dp(7), dp(7), dp(7), dp(7));
+        icon.setColorFilter(active ? theme.accent : theme.toolbarIcon, android.graphics.PorterDuff.Mode.SRC_IN);
+        icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        icon.setBackground(active
+                ? roundRect(blendColor(theme.key, theme.accent, dark ? 0.24f : 0.12f), 10) : null);
+        cell.addView(icon, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
+        row.addView(cell, cellParams);
+        return cell;
     }
 
     private void toggleBrowsingPanelExpanded() {
@@ -2721,6 +3045,37 @@ public final class KeyboardView extends LinearLayout {
                 : null);
     }
 
+    private void bindRepeatDelete(View view) {
+        final Runnable[] repeater = new Runnable[1];
+        final boolean[] repeating = {false};
+        repeater[0] = () -> {
+            repeating[0] = true;
+            callback.onKey("⌫");
+            view.postDelayed(repeater[0], 55L);
+        };
+        view.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    repeating[0] = false;
+                    v.setPressed(true);
+                    ((OfflineImeService) getContext()).beginDeleteRun();
+                    v.postDelayed(repeater[0], android.view.ViewConfiguration.getLongPressTimeout());
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    v.removeCallbacks(repeater[0]);
+                    v.setPressed(false);
+                    if (!repeating[0]) v.performClick();
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    v.removeCallbacks(repeater[0]);
+                    v.setPressed(false);
+                    return true;
+                default:
+                    return false;
+            }
+        });
+    }
+
     private ScrollView buildEmojiCategoryRail(String selected) {
         ScrollView scroll = new ScrollView(getContext());
         scroll.setVerticalScrollBarEnabled(false);
@@ -2733,7 +3088,7 @@ public final class KeyboardView extends LinearLayout {
         for (int i = 0; i < categories.length; i++) {
             final String value = categories[i];
             boolean wordTab = "最近".equals(value) || "收藏".equals(value)
-                    || "颜文字".equals(value);
+                    || "颜文字".equals(value) || "组合".equals(value) || "装饰".equals(value);
             boolean active = value.equals(selected);
             TextView tab = new TextView(getContext());
             tab.setText(EmojiCatalog.categoryLabel(value));
@@ -2795,7 +3150,12 @@ public final class KeyboardView extends LinearLayout {
         typingCapRows = 0;
         keyLayoutRefreshPending = false;
         ((OfflineImeService) getContext()).keyInputOrder().cancelAll();
-        pathTouches = 0;
+        ninePathTouched = false;
+        ninePathScroll = null;
+        ninePathPanel = null;
+        ninePathChoicePool.clear();
+        renderedNinePathInput = null;
+        renderedNineFocusStart = -1;
         renderedKeyboardKey = null;
         interactionHandler.removeCallbacksAndMessages(null);
         expandedCandidatesScroll = null;
@@ -2884,7 +3244,7 @@ public final class KeyboardView extends LinearLayout {
     }
 
     private KeyButton addKey(LinearLayout row, String key, String action,
-                             float weight, int horizontalGap, int verticalGap) {
+                             float weight, float horizontalGap, float verticalGap) {
         if ("回车".equals(action)) key = ((OfflineImeService) getContext()).editorActionLabel();
         KeyboardTheme current = theme == null ? KeyboardTheme.from(getContext(), dark) : theme;
         boolean space = "空格".equals(action);
@@ -2895,7 +3255,7 @@ public final class KeyboardView extends LinearLayout {
         if ("123".equals(action)) button.setContentDescription("切换数字键盘");
         if ("回车".equals(action)) {
             button.setActionIcon(R.drawable.ic_key_enter, key);
-            button.setEmphasized(current);
+            button.setEmphasized();
             editorActionKeys.add(button);
         }
         button.setOnClickListener(v -> callback.onKey(action));
@@ -2909,12 +3269,24 @@ public final class KeyboardView extends LinearLayout {
     }
 
     private int nineKeyHorizontalGap() {
-        int requested = Math.max(0, Math.min(3, SettingsRepository.integer(renderSettings, "key_gap", 2)));
+        int requested = Math.max(0, Math.min(3, SettingsRepository.integer(renderSettings, "key_gap", KeyboardTheme.DEFAULT_GAP)));
         return KeyboardPlacement.width(getContext(), renderSettings) < 340 ? Math.min(1, requested) : requested;
     }
 
     private int nineKeyVerticalGap() {
-        return Math.max(0, Math.min(3, SettingsRepository.integer(renderSettings, "key_gap", 2)));
+        return Math.max(0, Math.min(3, SettingsRepository.integer(renderSettings, "key_gap", KeyboardTheme.DEFAULT_GAP)));
+    }
+
+    /** Letter columns use narrower gutters than the spacing between rows. */
+    private float qwertyHorizontalGap() {
+        int requested = nineKeyVerticalGap();
+        float widthLimit = KeyboardPlacement.width(getContext(), renderSettings) < 360 ? 1f : 2.25f;
+        return Math.min(widthLimit, requested * 0.75f);
+    }
+
+    private float qwertyVerticalGap() {
+        int requested = nineKeyVerticalGap();
+        return requested == 0 ? 0f : 0.75f + requested * 0.75f;
     }
 
     /** 候选字体设置随 styleRevision（任意 candidate_ 设置变化或重新附着）刷新。 */
@@ -2934,7 +3306,7 @@ public final class KeyboardView extends LinearLayout {
         header.applyHeight(dp(candidateHeightDp()));
     }
 
-    private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
+    private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
     public void releaseAudio() {
         interactionHandler.removeCallbacksAndMessages(null);
@@ -2951,8 +3323,8 @@ public final class KeyboardView extends LinearLayout {
     @Override protected void onDetachedFromWindow() {
         ((OfflineImeService) getContext()).onKeyboardViewDetached(this);
         if (activeMenu != null) activeMenu.dismiss();
-        pathTouches = 0;
-        header.onDetachedCleanup();
+        ninePathTouched = false;
+        header.cancelCandidateTouch();
         interactionHandler.removeCallbacksAndMessages(null);
         if (settingsListenerRegistered) {
             renderSettings.unregisterOnSharedPreferenceChangeListener(renderSettingsListener);
@@ -3001,20 +3373,25 @@ public final class KeyboardView extends LinearLayout {
 
     private void styleModeBadge(TextView badge, OfflineImeService.Mode mode, boolean toolbar) {
         badge.setText(modeBadgeLabel(mode));
-        badge.setTextSize(toolbar ? 12 : 10);
-        badge.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        badge.setTextSize(toolbar ? 11.5f : 10f);
+        badge.setTypeface(theme.keyTypeface(), android.graphics.Typeface.BOLD);
         badge.setTextColor(theme.accent);
         badge.setGravity(Gravity.CENTER);
         badge.setSingleLine(true);
+        badge.setIncludeFontPadding(false);
         badge.setContentDescription(modeBadgeDescription(mode));
-        GradientDrawable background = roundRect(blendColor(theme.key, theme.accent, dark ? 0.24f : 0.12f), toolbar ? 12 : 10);
+        GradientDrawable background = roundRect(blendColor(theme.background, theme.accent, dark ? 0.24f : 0.12f), toolbar ? 8 : 8);
         badge.setBackground(background);
     }
 
     private void applyLayoutPreferences() {
+        applyLayoutPreferences(false);
+    }
+
+    private void applyLayoutPreferences(boolean compactBar) {
         android.content.res.Configuration current = getResources().getConfiguration();
-        int height = hardwareCompactMode ? candidateHeightDp() + 36 : KeyboardPlacement.height(getContext(), renderSettings);
-        String surfaceKey = styleRevision + ":" + dark + ':' + floatingLandscape + ':' + hardwareCompactMode + ':' + current.orientation
+        int height = compactBar ? candidateHeightDp() + 36 : KeyboardPlacement.height(getContext(), renderSettings);
+        String surfaceKey = styleRevision + ":" + dark + ':' + floatingLandscape + ':' + compactBar + ':' + current.orientation
                 + ':' + current.screenWidthDp + ':' + current.screenHeightDp + ':' + current.fontScale
                 + ':' + current.densityDpi + ':' + current.uiMode + ':' + height;
         if (surfaceKey.equals(renderedSurfaceKey)) return;
@@ -3025,6 +3402,10 @@ public final class KeyboardView extends LinearLayout {
         setMinimumHeight(preferredMinHeight);
         setScaleX(1f); setScaleY(1f); setTranslationX(0f);
         updateSurfaceBackground();
+    }
+
+    void invalidateTheme() {
+        styleRevision++;
     }
 
     @Override protected void onAttachedToWindow() {
@@ -3060,13 +3441,14 @@ public final class KeyboardView extends LinearLayout {
         // Measure typing layouts and regular panels cleanly while preserving usable height
         // above system navigation insets and giving emoji/clipboard panels comfortable space.
         boolean writing = handwritingPanel != null;
-        boolean browsing = emojiPanelShown || clipboardPanelShown;
         int target;
         if (writing) {
             target = handwritingTargetHeight();
         } else {
+            // Toolbar, clipboard, emoji and other panels all render inside the
+            // user-configured keyboard height. Panels scroll instead of growing
+            // the keyboard, so the key area never shifts when a panel opens.
             target = Math.max(0, preferredMinHeight) + safeBottomInset;
-            if (browsing) target = Math.max(target, browsingPanelTargetHeight());
             int maxTarget = dp(Math.round(KeyboardPlacement.availableHeightDp(getContext())
                     * (isLandscapeLayout() ? 0.65f : 0.78f)));
             if (maxTarget > 0) target = Math.min(target, maxTarget);

@@ -3,24 +3,28 @@ package com.example.offlineime;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
+import android.util.SparseArray;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.util.SparseArray;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 
 /** 统一处理按键外观、触摸反馈和可访问性。 */
 public final class KeyButton extends Button {
     static final long RELEASE_DELAY_MS = 33;
+    private static final String OPTICAL_PUNCTUATION = ",.，。、；：！？·…";
+
     private final float maxFont;
     private final String label;
     private final KeyboardTheme theme;
+    private final boolean functionKey;
+    private final boolean spaceKey;
+    private final boolean opticalPunctuation;
     private boolean previewEnabled, deleteKey, releasePending;
     private KeyPreview preview;
     private final Runnable restorePress = this::restorePress;
@@ -32,6 +36,7 @@ public final class KeyButton extends Button {
     private final Paint secondaryLabelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint.FontMetrics primaryMetrics = new Paint.FontMetrics();
     private final Paint.FontMetrics secondaryMetrics = new Paint.FontMetrics();
+    private final Rect glyphBounds = new Rect();
     private String swipeUpHint = "";
     private boolean secondaryLabelVisible = true;
     private final SparseArray<Touch> touches = new SparseArray<>();
@@ -57,15 +62,15 @@ public final class KeyButton extends Button {
     private boolean repeatAction;
     interface DeleteAction { void delete(boolean first); }
     private java.util.function.Supplier<DeleteAction> deleteAction;
-    private Drawable defaultShiftBackground;
+    private boolean shiftStyleInitialized;
     private boolean shiftUppercase, shiftLocked, capsHighlighted;
-    private GradientDrawable activeNormalBackground, activePressedBackground;
-    private GradientDrawable defaultNormalBackground, defaultPressedBackground;
+    private final KeyCapDrawable keyCapBackground;
     private int symbolIconResource;
     private Drawable symbolIcon;
     private String symbolCaption = "";
     private final Paint captionPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint.FontMetrics captionMetrics = new Paint.FontMetrics();
+
     private static final class Touch {
         int id;
         float startX, startY;
@@ -79,6 +84,7 @@ public final class KeyButton extends Button {
 
         boolean isVisuallyPressed() { return !consumed || swipeUpArmed || longPressed; }
     }
+
     public void setAlternateAction(Runnable action) {
         alternate = action;
         setOnLongClickListener(v -> { action.run(); return true; });
@@ -140,44 +146,43 @@ public final class KeyButton extends Button {
     public KeyButton(Context c, String label, boolean function, KeyboardTheme theme) {
         super(c); this.label = label == null ? "" : label; this.maxFont = theme.font;
         this.theme = theme;
+        this.functionKey = function;
+        this.spaceKey = "空格".equals(this.label) || this.label.startsWith("Space");
+        this.opticalPunctuation = isOpticalPunctuation(this.label);
         deleteKey = "⌫".equals(this.label) || "退格".equals(this.label) || "删除".equals(this.label);
         feedback = KeyFeedback.get(c);
         inputOrder = c instanceof OfflineImeService ? ((OfflineImeService) c).keyInputOrder() : new OrderedKeyInput();
         touchSlop = ViewConfiguration.get(c).getScaledTouchSlop();
+        Typeface keyFace = theme.keyTypeface();
         captionPaint.setTextAlign(Paint.Align.CENTER);
-        captionPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        captionPaint.setTypeface(keyFace);
+        secondaryLabelPaint.setTypeface(Typeface.SANS_SERIF);
         int lineBreak = this.label.indexOf('\n');
         boolean stacked = lineBreak > 0 && lineBreak + 1 < this.label.length();
         primaryLabel = stacked ? this.label.substring(lineBreak + 1) : "";
         secondaryLabel = stacked ? this.label.substring(0, lineBreak) : "";
-        secondaryLabelColor = blend(theme.text, theme.key, 0.45f);
-        setText("回车".equals(this.label) ? "确认" : this.label); setAllCaps(false); setMinHeight(0); setMinWidth(0); setGravity(Gravity.CENTER); setPadding(0,0,0,0);
+        secondaryLabelColor = KeyboardTheme.withAlpha(theme.text, theme.isDark ? 0x80 : 0x76);
+        setText(this.label); setAllCaps(false); setMinHeight(0); setMinWidth(0); setGravity(Gravity.CENTER); setPadding(0,0,0,0);
         setIncludeFontPadding(false);
-        setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        setTypeface(keyFace);
         boolean hasSecondaryLabel = this.label.indexOf(' ') >= 0 || this.label.indexOf('\n') >= 0;
-        setTextSize(("空格".equals(this.label) || this.label.startsWith("Space")) ? 13
+        setTextSize(spaceKey ? 13
                 : this.label.indexOf('\n') >= 0 ? theme.font
                 : hasSecondaryLabel ? Math.max(11, theme.font - 5)
-                : (this.label.length() > 1 ? Math.max(10, theme.font - 4) : theme.font));
-        setTextColor(theme.text);
-        // Draw the two labels as one centered group. TextView's fixed two-line
-        // height otherwise leaves the larger second label against the key edge.
-        if (stacked) setText("");
-        float radius = theme.radius * getResources().getDisplayMetrics().density;
-        int normalColor = function ? theme.function : theme.key;
-        GradientDrawable normal = new GradientDrawable(); normal.setColor(normalColor); normal.setCornerRadius(radius);
-        normal.setStroke(1, blend(normalColor, theme.text, 0.06f));
-        GradientDrawable pressed = new GradientDrawable();
-        int pressedColor = blend(normalColor, theme.accent, theme.isDark ? 0.32f : 0.22f);
-        pressed.setColor(pressedColor); pressed.setCornerRadius(radius);
-        pressed.setStroke(1, blend(pressedColor, theme.accent, 0.08f));
-        defaultNormalBackground = activeNormalBackground = normal;
-        defaultPressedBackground = activePressedBackground = pressed;
-        StateListDrawable states = new StateListDrawable(); states.addState(new int[]{android.R.attr.state_pressed}, pressed); states.addState(new int[]{}, normal); setBackground(states);
-        setElevation((function ? 0f : 0.5f) * getResources().getDisplayMetrics().density);
+                : (this.label.length() > 1 ? Math.max(11, theme.font - 5) : theme.font));
+        setTextColor(theme.keyForeground(functionKey, spaceKey));
+        if (stacked || opticalPunctuation) setText("");
+        keyCapBackground = new KeyCapDrawable(theme, getResources().getDisplayMetrics().density);
+        keyCapBackground.setNormalStyle(functionKey, spaceKey);
+        setBackground(keyCapBackground);
+        setElevation(0f);
         setContentDescription(symbolDescription(this.label));
         applySymbolIcon();
         setFocusable(true); setStateListAnimator(null);
+    }
+
+    static boolean isOpticalPunctuation(String text) {
+        return text != null && text.length() == 1 && OPTICAL_PUNCTUATION.indexOf(text.charAt(0)) >= 0;
     }
 
     public void setActionIcon(int drawableResource, String description) {
@@ -219,37 +224,55 @@ public final class KeyButton extends Button {
             symbolIconResource = R.drawable.ic_key_backspace;
             symbolCaption = "";
             setText("");
-        } else if ("空格".equals(label) || label.startsWith("Space")) {
-            symbolIconResource = R.drawable.ic_key_space;
-            symbolCaption = label;
-            setText("");
         } else if ("回车".equals(label)) {
             symbolIconResource = R.drawable.ic_key_enter;
-            symbolCaption = "确认";
+            symbolCaption = "换行";
             setText("");
         }
     }
 
+    private boolean enterUsesTextOnly() {
+        if (symbolIconResource != R.drawable.ic_key_enter) return false;
+        return !symbolCaption.isEmpty() && !"换行".equals(symbolCaption) && !"回车".equals(symbolCaption);
+    }
+
     @Override protected void onDraw(Canvas canvas) {
+        float lipOffset = keyCapBackground.faceOffset(isPressed());
+        int save = canvas.save();
+        if (lipOffset != 0f) canvas.translate(0f, lipOffset);
         super.onDraw(canvas);
+        canvas.translate(getScrollX(), getScrollY());
         if (symbolIconResource == 0 && (!primaryLabel.isEmpty() || !swipeUpHint.isEmpty())) {
             drawKeyLabels(canvas);
+            canvas.restoreToCount(save);
             return;
         }
-        if (symbolIconResource == 0) return;
+        if (symbolIconResource == 0 && opticalPunctuation) {
+            drawOpticalPunctuation(canvas, label);
+            canvas.restoreToCount(save);
+            return;
+        }
+        if (symbolIconResource == 0) {
+            canvas.restoreToCount(save);
+            return;
+        }
+        if (enterUsesTextOnly()) {
+            drawCenteredEnterCaption(canvas);
+            canvas.restoreToCount(save);
+            return;
+        }
         if (symbolIcon == null) {
             Drawable loaded = getContext().getDrawable(symbolIconResource);
-            if (loaded == null) return;
+            if (loaded == null) { canvas.restoreToCount(save); return; }
             symbolIcon = loaded.mutate();
         }
         Drawable icon = symbolIcon;
         icon.setTint(getCurrentTextColor());
 
-        float iconWidth = dp(symbolIconResource == R.drawable.ic_key_space ? 32 : 22);
-        float iconHeight = dp(symbolIconResource == R.drawable.ic_key_space ? 10 : 22);
+        boolean pureEnterIcon = symbolIconResource == R.drawable.ic_key_enter;
+        float iconSize = dp(pureEnterIcon ? 22 : 21);
         captionPaint.setColor(getCurrentTextColor());
-        float textSp = symbolCaption.isEmpty() ? 0
-                : (symbolIconResource == R.drawable.ic_key_space ? 13 : Math.max(10, maxFont - 4));
+        float textSp = (pureEnterIcon || symbolCaption.isEmpty()) ? 0 : Math.max(10, maxFont - 6);
         if (textSp > 0) {
             float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
             captionPaint.setTextSize(textSp * scaledDensity);
@@ -264,12 +287,11 @@ public final class KeyButton extends Button {
         Paint.FontMetrics metrics = captionMetrics;
         float captionHeight = textSp == 0 ? 0 : metrics.descent - metrics.ascent;
         float gap = textSp == 0 ? 0 : dp(2);
-        float groupHeight = iconHeight + gap + captionHeight;
-        float availableHeight = Math.max(dp(16), getHeight() - dp(4));
+        float groupHeight = iconSize + gap + captionHeight;
+        float availableHeight = Math.max(dp(16), getHeight() - dp(6));
         if (groupHeight > availableHeight && groupHeight > 0) {
             float scale = availableHeight / groupHeight;
-            iconWidth *= scale;
-            iconHeight *= scale;
+            iconSize *= scale;
             gap *= scale;
             if (textSp > 0) {
                 textSp *= scale;
@@ -277,18 +299,54 @@ public final class KeyButton extends Button {
                 captionPaint.getFontMetrics(metrics);
                 captionHeight = metrics.descent - metrics.ascent;
             }
-            groupHeight = iconHeight + gap + captionHeight;
+            groupHeight = iconSize + gap + captionHeight;
         }
 
-        float iconLeft = (getWidth() - iconWidth) / 2f;
+        float iconLeft = (getWidth() - iconSize) / 2f;
         float groupTop = (getHeight() - groupHeight) / 2f;
         icon.setBounds(Math.round(iconLeft), Math.round(groupTop),
-                Math.round(iconLeft + iconWidth), Math.round(groupTop + iconHeight));
+                Math.round(iconLeft + iconSize), Math.round(groupTop + iconSize));
         icon.draw(canvas);
         if (textSp > 0) {
-            float baseline = groupTop + iconHeight + gap - metrics.ascent;
+            float baseline = groupTop + iconSize + gap - metrics.ascent;
             canvas.drawText(symbolCaption, getWidth() / 2f, baseline, captionPaint);
         }
+        canvas.restoreToCount(save);
+    }
+
+    private void drawCenteredEnterCaption(Canvas canvas) {
+        captionPaint.setColor(getCurrentTextColor());
+        captionPaint.setTypeface(theme.actionTypeface);
+        float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
+        float textSp = Math.max(13, Math.min(16, maxFont - 4));
+        captionPaint.setTextSize(textSp * scaledDensity);
+        float maxWidth = Math.max(dp(24), getWidth() - dp(10));
+        float measured = captionPaint.measureText(symbolCaption);
+        if (measured > maxWidth && measured > 0) {
+            captionPaint.setTextSize(captionPaint.getTextSize() * maxWidth / measured);
+        }
+        captionPaint.getFontMetrics(captionMetrics);
+        float availableHeight = Math.max(1, getHeight() - dp(6));
+        float textHeight = captionMetrics.descent - captionMetrics.ascent;
+        if (textHeight > availableHeight) {
+            captionPaint.setTextSize(captionPaint.getTextSize() * availableHeight / textHeight);
+            captionPaint.getFontMetrics(captionMetrics);
+        }
+        float baseline = (getHeight() - captionMetrics.ascent - captionMetrics.descent) / 2f;
+        canvas.drawText(symbolCaption, getWidth() / 2f, baseline, captionPaint);
+        captionPaint.setTypeface(theme.keyTypeface());
+    }
+
+    private void drawOpticalPunctuation(Canvas canvas, String text) {
+        primaryLabelPaint.setTypeface(getTypeface());
+        primaryLabelPaint.setTextAlign(Paint.Align.LEFT);
+        primaryLabelPaint.setColor(getCurrentTextColor());
+        float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
+        primaryLabelPaint.setTextSize(Math.min(maxFont, 21f) * scaledDensity);
+        primaryLabelPaint.getTextBounds(text, 0, text.length(), glyphBounds);
+        float x = (getWidth() - glyphBounds.width()) / 2f - glyphBounds.left;
+        float y = (getHeight() + glyphBounds.height()) / 2f - glyphBounds.bottom;
+        canvas.drawText(text, x, y, primaryLabelPaint);
     }
 
     private void drawKeyLabels(Canvas canvas) {
@@ -296,16 +354,55 @@ public final class KeyButton extends Button {
         String main = stacked ? primaryLabel : letterLabel == null ? label : letterLabel;
         String hint = secondaryLabelVisible ? (stacked ? secondaryLabel : swipeUpHint) : "";
         primaryLabelPaint.setTypeface(getTypeface());
-        secondaryLabelPaint.setTypeface(getTypeface());
         primaryLabelPaint.setTextAlign(Paint.Align.CENTER);
         secondaryLabelPaint.setTextAlign(Paint.Align.CENTER);
         primaryLabelPaint.setColor(getCurrentTextColor());
         secondaryLabelPaint.setColor(secondaryLabelColor);
         float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
-        primaryLabelPaint.setTextSize(maxFont * scaledDensity);
-        secondaryLabelPaint.setTextSize((stacked ? Math.max(9, Math.min(11, maxFont * 0.52f)) : 10)
-                * scaledDensity);
-        float horizontalInset = dp(stacked ? 6 : 4);
+
+        if (!stacked) {
+            // QWERTY keys: lock the main letter onto a steady horizontal baseline across the row,
+            // and pin the swipe-up hint neatly in the top-right corner without pushing the letter down.
+            primaryLabelPaint.setTextSize(maxFont * scaledDensity);
+            float horizontalInset = dp(4);
+            float availableWidth = Math.max(1, getWidth() - horizontalInset * 2);
+            float mainWidth = primaryLabelPaint.measureText(main);
+            if (mainWidth > availableWidth) {
+                primaryLabelPaint.setTextSize(primaryLabelPaint.getTextSize() * availableWidth / mainWidth);
+            }
+            primaryLabelPaint.getFontMetrics(primaryMetrics);
+            float availableHeight = Math.max(1, getHeight() - dp(10));
+            float mainHeight = primaryMetrics.descent - primaryMetrics.ascent;
+            if (mainHeight > availableHeight) {
+                primaryLabelPaint.setTextSize(primaryLabelPaint.getTextSize() * availableHeight / mainHeight);
+                primaryLabelPaint.getFontMetrics(primaryMetrics);
+            }
+            if (isOpticalPunctuation(main)) {
+                primaryLabelPaint.setTextAlign(Paint.Align.LEFT);
+                primaryLabelPaint.getTextBounds(main, 0, main.length(), glyphBounds);
+                float x = (getWidth() - glyphBounds.width()) / 2f - glyphBounds.left;
+                float y = (getHeight() + glyphBounds.height()) / 2f - glyphBounds.bottom;
+                canvas.drawText(main, x, y, primaryLabelPaint);
+            } else {
+                float baseline = (getHeight() - primaryMetrics.ascent - primaryMetrics.descent) / 2f;
+                canvas.drawText(main, getWidth() / 2f, baseline, primaryLabelPaint);
+            }
+            if (!hint.isEmpty()) {
+                secondaryLabelPaint.setTextSize(9.5f * scaledDensity);
+                secondaryLabelPaint.setTextAlign(Paint.Align.RIGHT);
+                secondaryLabelPaint.getFontMetrics(secondaryMetrics);
+                float hintX = getWidth() - dpFloat(4.5f);
+                float hintBaseline = dpFloat(3.5f) - secondaryMetrics.ascent;
+                canvas.drawText(hint, hintX, hintBaseline, secondaryLabelPaint);
+            }
+            return;
+        }
+
+        // Stacked keys (e.g., 9-key "2\nABC" or Shuangpin): refined two-tier hierarchy.
+        float mainSp = main.length() >= 3 ? Math.min(maxFont * 0.88f, 17f) : maxFont;
+        primaryLabelPaint.setTextSize(mainSp * scaledDensity);
+        secondaryLabelPaint.setTextSize(Math.max(9f, Math.min(10.5f, maxFont * 0.50f)) * scaledDensity);
+        float horizontalInset = dp(6);
         float availableWidth = Math.max(1, getWidth() - horizontalInset * 2);
         float widest = Math.max(primaryLabelPaint.measureText(main), secondaryLabelPaint.measureText(hint));
         if (widest > availableWidth) {
@@ -328,10 +425,9 @@ public final class KeyButton extends Button {
         secondaryLabelPaint.getFontMetrics(secondaryMetrics);
         float mainHeight = primaryMetrics.descent - primaryMetrics.ascent;
         float hintHeight = secondaryMetrics.descent - secondaryMetrics.ascent;
-        float gap = dp(2);
+        float gap = dpFloat(2.5f);
         float groupHeight = hintHeight + gap + mainHeight;
-        // Reserve 6 dp above and below nine-key labels, even at reduced heights.
-        float availableHeight = Math.max(1, getHeight() - dp(stacked ? 12 : 8));
+        float availableHeight = Math.max(1, getHeight() - dp(12));
         if (groupHeight > availableHeight) {
             float scale = availableHeight / groupHeight;
             primaryLabelPaint.setTextSize(primaryLabelPaint.getTextSize() * scale);
@@ -344,9 +440,7 @@ public final class KeyButton extends Button {
             groupHeight = hintHeight + gap + mainHeight;
         }
         float top = (getHeight() - groupHeight) / 2f;
-        float hintX = stacked ? getWidth() / 2f
-                : getWidth() - horizontalInset - secondaryLabelPaint.measureText(hint) / 2f;
-        canvas.drawText(hint, hintX, top - secondaryMetrics.ascent, secondaryLabelPaint);
+        canvas.drawText(hint, getWidth() / 2f, top - secondaryMetrics.ascent, secondaryLabelPaint);
         canvas.drawText(main, getWidth() / 2f,
                 top + hintHeight + gap - primaryMetrics.ascent, primaryLabelPaint);
     }
@@ -359,129 +453,73 @@ public final class KeyButton extends Button {
         return value.replace('\n', ' ');
     }
 
-    /** A soft accent identifies the primary action. */
-    public void setEmphasized(KeyboardTheme theme) {
-        float radius = effectiveCornerRadius(getWidth(), getHeight());
-        GradientDrawable normal = new GradientDrawable();
-        int surface = theme.emphasizedBackground();
-        normal.setColor(surface); normal.setCornerRadius(radius);
-        GradientDrawable pressed = new GradientDrawable();
-        pressed.setColor(blend(surface, theme.accent, 0.18f)); pressed.setCornerRadius(radius);
-        activeNormalBackground = normal;
-        activePressedBackground = pressed;
-        StateListDrawable states = new StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
-        states.addState(new int[]{}, normal);
-        setBackground(states);
-        setTextColor(theme.accent);
-        setElevation(0);
+    /** Use the theme's primary action color for this key. */
+    public void setEmphasized() {
+        keyCapBackground.setAccentStyle();
+        setTextColor(theme.accentTextColors);
     }
 
-    public void setShiftState(boolean uppercase, boolean locked, KeyboardTheme theme) {
-        boolean initialized = defaultShiftBackground != null;
-        if (initialized && shiftUppercase == uppercase && shiftLocked == locked) return;
-        if (!initialized) defaultShiftBackground = getBackground();
+    public void clearEmphasized() {
+        keyCapBackground.setNormalStyle(functionKey, spaceKey);
+        setTextColor(theme.keyForeground(functionKey, spaceKey));
+    }
+
+    public void setShiftState(boolean uppercase, boolean locked) {
+        if (shiftStyleInitialized && shiftUppercase == uppercase && shiftLocked == locked) return;
+        shiftStyleInitialized = true;
         shiftUppercase = uppercase;
         shiftLocked = locked;
         setSelected(locked);
         setContentDescription(locked ? "大写锁定，点击解除"
                 : uppercase ? "下一字母大写，双击锁定大写" : "大小写切换，双击锁定大写");
-        setTextColor(locked ? theme.accent : theme.text);
-        if (!uppercase) {
-            if (initialized) {
-                activeNormalBackground = defaultNormalBackground;
-                activePressedBackground = defaultPressedBackground;
-                updateCornerRadii(getWidth(), getHeight());
-                setBackground(defaultShiftBackground);
+        if ("⇧".equals(label)) {
+            int nextIcon = locked ? R.drawable.ic_key_shift_locked : R.drawable.ic_key_shift;
+            if (symbolIconResource != nextIcon) {
+                symbolIconResource = nextIcon;
+                symbolIcon = null;
             }
+        }
+        if (!uppercase) {
+            clearEmphasized();
             return;
         }
-        float radius = effectiveCornerRadius(getWidth(), getHeight());
-        int surface = blend(theme.function, theme.accent, locked ? 0.42f : 0.18f);
-        GradientDrawable normal = new GradientDrawable();
-        normal.setColor(surface);
-        normal.setCornerRadius(radius);
-        if (locked) normal.setStroke(dp(2), theme.accent);
-        GradientDrawable pressed = new GradientDrawable();
-        pressed.setColor(blend(surface, theme.accent, 0.20f));
-        pressed.setCornerRadius(radius);
-        activeNormalBackground = normal;
-        activePressedBackground = pressed;
-        StateListDrawable states = new StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
-        states.addState(new int[]{}, normal);
-        setBackground(states);
+        applySelectedStyle(locked ? 0.36f : 0.18f, locked);
     }
 
-    public void setCapsLockState(boolean locked, KeyboardTheme theme) {
-        boolean initialized = defaultShiftBackground != null;
-        if (initialized && capsHighlighted == locked) return;
-        if (!initialized) defaultShiftBackground = getBackground();
+    public void setCapsLockState(boolean locked) {
+        if (shiftStyleInitialized && capsHighlighted == locked) return;
+        shiftStyleInitialized = true;
         capsHighlighted = locked;
         setSelected(locked);
         setContentDescription(locked ? "大写锁定已开启，点击关闭" : "大写锁定，点击开启");
-        setTextColor(locked ? theme.accent : theme.text);
         if (!locked) {
-            if (initialized) {
-                activeNormalBackground = defaultNormalBackground;
-                activePressedBackground = defaultPressedBackground;
-                updateCornerRadii(getWidth(), getHeight());
-                setBackground(defaultShiftBackground);
-            }
+            clearEmphasized();
             return;
         }
-        float radius = effectiveCornerRadius(getWidth(), getHeight());
-        int surface = blend(theme.function, theme.accent, 0.36f);
-        GradientDrawable normal = new GradientDrawable();
-        normal.setColor(surface);
-        normal.setCornerRadius(radius);
-        normal.setStroke(dp(2), theme.accent);
-        GradientDrawable pressed = new GradientDrawable();
-        pressed.setColor(blend(surface, theme.accent, 0.20f));
-        pressed.setCornerRadius(radius);
-        activeNormalBackground = normal;
-        activePressedBackground = pressed;
-        StateListDrawable states = new StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
-        states.addState(new int[]{}, normal);
-        setBackground(states);
+        applySelectedStyle(0.34f, true);
     }
 
-    private float effectiveCornerRadius(int w, int h) {
-        float configured = theme.radius * getResources().getDisplayMetrics().density;
-        if (w <= 0 || h <= 0) return configured;
-        return Math.min(configured, Math.min(w, h) * 0.28f);
-    }
-
-    private void updateCornerRadii(int w, int h) {
-        float radius = effectiveCornerRadius(w, h);
-        if (activeNormalBackground != null) activeNormalBackground.setCornerRadius(radius);
-        if (activePressedBackground != null) activePressedBackground.setCornerRadius(radius);
+    private void applySelectedStyle(float accentAmount, boolean locked) {
+        int surface = KeyboardTheme.mix(theme.function, theme.accent, accentAmount);
+        int pressed = KeyboardTheme.mix(surface, theme.accent, 0.20);
+        keyCapBackground.setSelectedStyle(surface, pressed, locked);
+        setTextColor(KeyboardTheme.readableText(theme.accent, surface));
     }
 
     private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
-
-    private static int blend(int base, int overlay, float amount) {
-        int a = (int) (255 * amount);
-        int r = ((base >> 16) & 0xff) * (255 - a) / 255 + ((overlay >> 16) & 0xff) * a / 255;
-        int g = ((base >> 8) & 0xff) * (255 - a) / 255 + ((overlay >> 8) & 0xff) * a / 255;
-        int b = (base & 0xff) * (255 - a) / 255 + (overlay & 0xff) * a / 255;
-        return 0xff000000 | (r << 16) | (g << 8) | b;
-    }
+    private float dpFloat(float value) { return value * getResources().getDisplayMetrics().density; }
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        if (w > 0 && h > 0) updateCornerRadii(w, h);
         if (w <= 0 || label.isEmpty()) return;
-        if (symbolIconResource != 0) return;
+        if (symbolIconResource != 0 || opticalPunctuation) return;
         if (!primaryLabel.isEmpty() || !swipeUpHint.isEmpty()) return;
         if ("⇧".equals(label) || "⌫".equals(label)) return;
         float target = maxFont;
-        if ("空格".equals(label) || label.startsWith("Space")) target = 13;
+        if (spaceKey) target = 13;
         else if (label.indexOf(' ') >= 0) target = Math.max(11, maxFont - 5);
-        else if (label.length() > 1) target = Math.max(11, maxFont - 4);
+        else if (label.length() > 1) target = Math.max(11, maxFont - 5);
         float available = Math.max(dp(12), w - getPaddingLeft() - getPaddingRight() - dp(6));
-        // Always fit from the configured size, not a previously shrunk size.
         android.graphics.Paint measure = new android.graphics.Paint(getPaint());
         float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
         measure.setTextSize(target * scaledDensity);
@@ -669,8 +707,6 @@ public final class KeyButton extends Button {
             if (!touch.consumed && touches.get(touch.id) == touch)
                 postDelayed(touch.hold, Math.max(42, 95 - (++touch.repeats) * 4));
         } else if (trackpadMove != null) {
-            // Holding Space enters cursor control without committing a space
-            // or consuming the gesture as an unrelated long-click action.
             beginTrackpad(touch);
             updateTouchPressed();
         } else {
@@ -714,7 +750,6 @@ public final class KeyButton extends Button {
     }
 
     @Override public boolean performClick() {
-        // Sound is emitted on DOWN, not a second time on UP/accessibility click.
         boolean sound = isSoundEffectsEnabled(); setSoundEffectsEnabled(false);
         boolean result = super.performClick(); setSoundEffectsEnabled(sound); return result;
     }

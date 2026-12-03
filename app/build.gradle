@@ -69,6 +69,9 @@ android {
         checkTestSources = false
         ignoreTestSources = true
         warningsAsErrors = true
+        // "Newer version available" hints come from remote listings, not from the
+        // code under review; they must not fail a pinned, offline build.
+        disable 'AndroidGradlePluginVersion'
     }
 
     splits {

@@ -2,7 +2,6 @@ package com.example.offlineime;
 
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
@@ -13,17 +12,20 @@ import android.widget.Switch;
 import android.widget.TextView;
 import java.util.Arrays;
 import java.util.function.IntConsumer;
+import java.util.function.Supplier;
 
 /** Shared interactive controls for the settings pages. */
 final class SettingsRows {
     private final SettingsActivity host;
     private final SharedPreferences preferences;
     private final UiTokens.Palette palette;
+    private final boolean ios;
 
     SettingsRows(SettingsActivity host) {
         this.host = host;
         preferences = host.preferences();
         palette = host.palette();
+        ios = SettingsSkin.isIos(host);
     }
 
     void addSwitch(LinearLayout parent, String label, String key, boolean def) {
@@ -40,7 +42,7 @@ final class SettingsRows {
         row.setTag("setting-choice");
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(host.dp(SettingsUi.CARD_INSET), host.dp(10), host.dp(SettingsUi.CARD_INSET), host.dp(10));
-        row.setMinimumHeight(host.dp(SettingsUi.ROW_MIN_HEIGHT));
+        row.setMinimumHeight(host.dp(ios ? 52 : SettingsUi.ROW_MIN_HEIGHT));
         LinearLayout labels = new LinearLayout(host);
         labels.setTag("setting-choice");
         labels.setOrientation(LinearLayout.VERTICAL);
@@ -65,7 +67,7 @@ final class SettingsRows {
         control.setOnCheckedChangeListener((button, checked) ->
                 control.setChecked(preferences.getBoolean(key, def)));
         SettingsUi.styleCapsuleSwitch(control, host, palette);
-        row.addView(control, new LinearLayout.LayoutParams(host.dp(SettingsUi.SWITCH_WIDTH), host.dp(32)));
+        row.addView(control, new LinearLayout.LayoutParams(-2, -2));
         row.setBackground(host.pressableRoundRect(Color.TRANSPARENT, palette.surfaceMuted, SettingsUi.CONTROL_RADIUS));
         row.setContentDescription(summary == null ? label
                 : host.getString(R.string.settings_label_summary, label, summary));
@@ -112,7 +114,7 @@ final class SettingsRows {
         TextView title = host.text(label, UiTokens.BODY_SP, palette.textPrimary);
         title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView value = host.text("", UiTokens.CAPTION_SP, palette.accent);
+        TextView value = host.text("", UiTokens.CAPTION_SP, ios ? palette.textSecondary : palette.accent);
         value.setPaddingRelative(host.dp(8), 0, 0, 0);
         value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         heading.addView(value, new LinearLayout.LayoutParams(-2, -2));
@@ -129,8 +131,7 @@ final class SettingsRows {
         slider.setMin(min);
         slider.setProgress(current[0]);
         slider.setKeyProgressIncrement(step);
-        slider.setProgressTintList(ColorStateList.valueOf(palette.accent));
-        slider.setProgressBackgroundTintList(ColorStateList.valueOf(palette.divider));
+        SettingsUi.styleSlider(slider, host, palette, ios);
         adjustment.addView(minus, new LinearLayout.LayoutParams(touch, touch));
         adjustment.addView(slider, new LinearLayout.LayoutParams(0, touch, 1));
         adjustment.addView(plus, new LinearLayout.LayoutParams(touch, touch));
@@ -190,7 +191,8 @@ final class SettingsRows {
         TextView button = host.text(symbol, UiTokens.TITLE_SP, palette.accent);
         button.setGravity(Gravity.CENTER);
         button.setContentDescription(description);
-        button.setBackground(host.pressableRoundRect(palette.accentSoft, palette.surfaceMuted, 12));
+        button.setBackground(SettingsUi.pressable(host, ios ? Color.TRANSPARENT : palette.accentSoft,
+                palette.surfaceMuted, ios ? 12 : 8));
         button.setFocusable(true);
         return button;
     }
@@ -199,8 +201,13 @@ final class SettingsRows {
         return Math.max(min, Math.min(max, value));
     }
 
-    void addSegmentedChoice(LinearLayout parent, String label, String key,
-                            String[] labels, String[] values, String fallback) {
+    Runnable addSegmentedChoice(LinearLayout parent, String label, String key,
+                                String[] labels, String[] values, String fallback) {
+        return addSegmentedChoice(parent, label, key, labels, values, () -> choice(key, fallback));
+    }
+
+    Runnable addSegmentedChoice(LinearLayout parent, String label, String key,
+                                String[] labels, String[] values, Supplier<String> selection) {
         LinearLayout control = new LinearLayout(host);
         control.setOrientation(LinearLayout.VERTICAL);
         control.setTag("setting-choice");
@@ -215,15 +222,16 @@ final class SettingsRows {
         TextView[] options = new TextView[labels.length];
         Runnable repaint = () -> {
             title.setTextColor(palette.textPrimary);
-            segments.setBackground(host.roundRect(palette.surfaceMuted, 11));
-            String selected = choice(key, fallback);
+            segments.setBackground(host.roundRect(palette.surfaceMuted, ios ? 10 : 6));
+            String selected = selection.get();
             for (int i = 0; i < options.length; i++) {
                 boolean active = values[i].equals(selected);
                 options[i].setSelected(active);
-                options[i].setTextColor(active ? palette.accent : palette.textPrimary);
-                options[i].setBackground(host.roundRect(active
-                        ? (UiTokens.isDark(host) ? palette.divider : palette.surface)
-                        : Color.TRANSPARENT, 9));
+                int selectedFill = ios ? palette.surface : palette.accent;
+                options[i].setTextColor(active && !ios
+                        ? SettingsUi.contrastingInk(selectedFill) : palette.textPrimary);
+                options[i].setBackground(host.roundRect(active ? selectedFill : Color.TRANSPARENT, ios ? 8 : 5));
+                options[i].setElevation(active && ios ? host.dp(1) : 0);
                 options[i].setContentDescription(host.getString(R.string.settings_label_summary, label, labels[i]));
             }
         };
@@ -244,6 +252,7 @@ final class SettingsRows {
         host.bindPalette(control, repaint);
         control.addView(segments, new LinearLayout.LayoutParams(-1, -2));
         parent.addView(control, new LinearLayout.LayoutParams(-1, -2));
+        return repaint;
     }
 
     void addExpandableHelp(LinearLayout parent, String summary, String detail) {
@@ -296,7 +305,7 @@ final class SettingsRows {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(host.dp(SettingsUi.CARD_INSET), host.dp(8),
                 host.dp(SettingsUi.CARD_INSET), host.dp(8));
-        row.setMinimumHeight(host.dp(SettingsUi.ROW_MIN_HEIGHT));
+        row.setMinimumHeight(host.dp(ios ? 52 : SettingsUi.ROW_MIN_HEIGHT));
         host.bindPalette(row, () -> row.setBackground(host.pressableRoundRect(Color.TRANSPARENT,
                 palette.surfaceMuted, SettingsUi.CONTROL_RADIUS)));
         TextView title = host.text(label, UiTokens.BODY_SP, palette.textPrimary);
@@ -312,7 +321,7 @@ final class SettingsRows {
         value.setMaxWidth(host.dp(148));
         value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         host.bindPalette(value, () -> {
-            value.setTextColor(palette.accent);
+            value.setTextColor(ios ? palette.textSecondary : palette.accent);
             value.setBackgroundColor(Color.TRANSPARENT);
         });
         LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(-2, -2);
@@ -337,7 +346,7 @@ final class SettingsRows {
         TextView button = host.text("", 14, palette.accent);
         button.setPadding(host.dp(4), host.dp(8), host.dp(2), host.dp(8));
         button.setMinimumHeight(host.dp(48));
-        host.bindPalette(button, () -> button.setTextColor(palette.accent));
+        host.bindPalette(button, () -> button.setTextColor(ios ? palette.textSecondary : palette.accent));
         button.setSingleLine(true);
         button.setEllipsize(android.text.TextUtils.TruncateAt.END);
         updateChoiceButton(button, label, key, defaultValue, labels, values);

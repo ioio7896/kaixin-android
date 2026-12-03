@@ -165,6 +165,29 @@ pub(crate) fn decode_words_to_text(raw: &[u8]) -> Option<String> {
     Some(text)
 }
 
+/// Rows for the word manager: only well-formed `W` records, tab-joined.
+pub(crate) fn word_store_rows(raw: &[u8]) -> Option<Vec<String>> {
+    let text = decode_words_to_text(raw)?;
+    let mut rows = Vec::new();
+    for line in text.split('\n') {
+        let columns: Vec<&str> = line.split('\t').collect();
+        if columns.len() == 6 && columns[0] == "W" {
+            rows.push(line.to_string());
+        }
+    }
+    Some(rows)
+}
+
+/// Serialises tab-joined `W` rows back to the plain-text store format.
+pub(crate) fn word_store_text(rows: &[String]) -> String {
+    let mut text = String::with_capacity(rows.iter().map(String::len).sum::<usize>() + rows.len());
+    for row in rows {
+        text.push_str(row);
+        text.push('\n');
+    }
+    text
+}
+
 impl UserModel {
     fn row(&self, i: usize) -> &UserWord {
         let (custom, at) = self.index[i];

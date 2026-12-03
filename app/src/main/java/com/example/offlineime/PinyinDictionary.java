@@ -376,7 +376,7 @@ public final class PinyinDictionary {
 
     /** Ranked candidates for one composition. {@code constraint} is the editor encoding or "". */
     LookupResult lookup(OfflineImeService.Mode mode, String raw, String constraint,
-                        String previous2, String previous, int flags, int limit, String[] touches) {
+                        String previous2, String previous, int flags, int limit, int[] touches, String creationStrokes) {
         byte[] rows;
         lock.readLock().lock();
         try {
@@ -385,7 +385,7 @@ public final class PinyinDictionary {
                 return new LookupResult(Collections.emptyList(), false);
             }
             rows = NativeEngine.query(handle, nativeMode(mode), raw, constraint == null ? "" : constraint,
-                    previous2 == null ? "" : previous2, previous == null ? "" : previous, flags, limit, touches,
+                    previous2 == null ? "" : previous2, previous == null ? "" : previous, flags, limit, touches, creationStrokes,
                     QueryWork.cancelGen());
         } finally { lock.readLock().unlock(); }
         QueryWork.check();
@@ -671,27 +671,18 @@ public final class PinyinDictionary {
         SecureLocalStore.BytesReadResult result = SecureLocalStore.readBytesResult(context, WORDS_PREFS, WORDS_KEY);
         if (!result.succeeded()) throw new IllegalStateException("本地数据读取失败，原数据已保留；请重新打开页面重试");
         if (result.value.length == 0) return new ArrayList<>();
-        String text;
-        if (result.value.length >= 6 && result.value[0] == 'K' && result.value[1] == 'X'
-                && result.value[2] == 'U' && result.value[3] == 'S'
-                && result.value[4] == 'R' && result.value[5] == '1') {
-            text = NativeEngine.decodeWordsToText(result.value);
-        } else {
-            text = new String(result.value, StandardCharsets.UTF_8);
-        }
-        if (text == null) throw new IllegalStateException("本地词库格式无效，原数据已保留");
-        List<String[]> rows = new ArrayList<>();
-        for (String line : text.split("\n")) {
-            String[] columns = line.split("\t", -1);
-            if (columns.length == 6 && "W".equals(columns[0])) rows.add(columns);
-        }
+        String[] lines = NativeEngine.wordStoreRows(result.value);
+        if (lines == null) throw new IllegalStateException("本地词库格式无效，原数据已保留");
+        List<String[]> rows = new ArrayList<>(lines.length);
+        for (String line : lines) rows.add(line.split("\t", -1));
         return rows;
     }
 
     private static boolean writeRows(Context context, List<String[]> rows) {
-        StringBuilder text = new StringBuilder();
-        for (String[] row : rows) text.append(String.join("\t", row)).append('\n');
-        if (!SecureLocalStore.write(context, WORDS_PREFS, WORDS_KEY, text.toString())) return false;
+        String[] lines = new String[rows.size()];
+        for (int i = 0; i < rows.size(); i++) lines[i] = String.join("\t", rows.get(i));
+        String text = NativeEngine.wordStoreText(lines);
+        if (text == null || !SecureLocalStore.write(context, WORDS_PREFS, WORDS_KEY, text)) return false;
         bumpRevision(context);
         return true;
     }

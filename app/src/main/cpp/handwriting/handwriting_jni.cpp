@@ -7,7 +7,6 @@
 #include <memory>
 #include <vector>
 #include "net.h"
-#include "preprocess.h"
 
 namespace {
 constexpr int kClasses = 3755;
@@ -75,21 +74,19 @@ Java_com_example_offlineime_NeuralHandwritingModel_nativeCreate(
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_example_offlineime_NeuralHandwritingModel_nativeRecognize(
-        JNIEnv* env, jclass, jlong handle, jbyteArray gray, jint width, jint height,
+        JNIEnv* env, jclass, jlong handle, jfloatArray prepared,
         jintArray indices, jfloatArray probabilities) {
     auto* session = reinterpret_cast<Session*>(handle);
-    if (!session || !gray || !indices || !probabilities || width <= 0 || height <= 0 ||
-        width > 512 || height > 512 || env->GetArrayLength(gray) != width * height) return 0;
+    if (!session || !prepared || !indices || !probabilities ||
+        env->GetArrayLength(prepared) != 64 * 64) return 0;
     const int k = std::min({env->GetArrayLength(indices),
             env->GetArrayLength(probabilities), 32});
     if (k <= 0) return 0;
     try {
-        const size_t pixel_count = static_cast<size_t>(width) * height;
-        session->pixels.resize(pixel_count);
-        env->GetByteArrayRegion(gray, 0, width * height, reinterpret_cast<jbyte*>(session->pixels.data()));
-        if (env->ExceptionCheck()) return 0;
         ncnn::Mat input(64, 64, 1);
-        if (input.empty() || !hccr_preprocess(session->pixels.data(), width, height, input)) return 0;
+        if (input.empty()) return 0;
+        env->GetFloatArrayRegion(prepared, 0, 64 * 64, input.channel(0));
+        if (env->ExceptionCheck()) return 0;
         auto extractor = session->net.create_extractor();
         if (extractor.input("in0", input) != 0) return 0;
         ncnn::Mat output;

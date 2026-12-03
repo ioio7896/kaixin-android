@@ -2,7 +2,6 @@ package com.example.offlineime;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
 
 /** Ephemeral geometry only. Coordinates are never persisted or printed. */
@@ -19,11 +18,6 @@ final class TouchCorrectionModel {
             this.letter = letter;
             this.alternatives = Collections.unmodifiableList(new ArrayList<>(alternatives));
         }
-    }
-    static final class Variant {
-        final String input;
-        final int penalty;
-        Variant(String input, int penalty) { this.input = input; this.penalty = penalty; }
     }
     private final ArrayList<Sample> samples = new ArrayList<>();
     private String raw = "";
@@ -65,19 +59,24 @@ final class TouchCorrectionModel {
         raw = before.substring(0, start) + before.substring(end);
         revision++;
     }
-    List<Variant> variants(String input) {
+    /** Triples of raw key position, neighboring letter and quantized touch cost. */
+    int[] alternatives(String input) {
         if (!raw.equals(input) || input.length() < 4 || input.length() > 32 || input.indexOf('\'') >= 0)
-            return Collections.emptyList();
-        ArrayList<Variant> values = new ArrayList<>();
+            return null;
+        int count = 0;
+        for (Sample sample : samples) if (sample != null) count += sample.alternatives.size();
+        if (count == 0) return null;
+        int[] result = new int[count * 3];
+        int at = 0;
         for (int i = 0; i < samples.size(); i++) {
             Sample sample = samples.get(i);
             if (sample == null) continue;
             for (Alternative alternative : sample.alternatives) {
-                String changed = input.substring(0, i) + alternative.letter + input.substring(i + 1);
-                values.add(new Variant(changed, 180 + Math.round(alternative.cost * 260)));
+                result[at++] = i;
+                result[at++] = alternative.letter;
+                result[at++] = 180 + Math.round(alternative.cost * 260);
             }
         }
-        values.sort(Comparator.comparingInt(value -> value.penalty));
-        return new ArrayList<>(values.subList(0, Math.min(3, values.size())));
+        return result;
     }
 }

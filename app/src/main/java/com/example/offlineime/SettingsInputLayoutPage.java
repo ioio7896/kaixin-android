@@ -1,5 +1,6 @@
 package com.example.offlineime;
 
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.view.Gravity;
@@ -25,6 +26,18 @@ final class SettingsInputLayoutPage {
                 host.getResources().getStringArray(R.array.settings_pref_output_script_options), new String[]{"simplified", "traditional"});
         host.rows.addSegmentedChoice(content, host.getString(R.string.settings_pref_default_layout), "default_layout",
                 host.getResources().getStringArray(R.array.settings_pref_default_layout_options), new String[]{"qwerty", "nine"}, "qwerty");
+        host.rows.addSegmentedChoice(content, host.getString(R.string.settings_pref_layout_memory_mode),
+                KeyboardLayoutPolicy.PREF_LAYOUT_MEMORY_MODE,
+                host.getResources().getStringArray(R.array.settings_pref_layout_memory_mode_options),
+                new String[]{KeyboardLayoutPolicy.MEMORY_PER_APP, KeyboardLayoutPolicy.MEMORY_GLOBAL, KeyboardLayoutPolicy.MEMORY_FIXED},
+                KeyboardLayoutPolicy.MEMORY_PER_APP);
+        host.rows.addSwitch(content, host.getString(R.string.settings_pref_auto_detect_keyboard),
+                host.getString(R.string.settings_pref_auto_detect_keyboard_detail),
+                KeyboardLayoutPolicy.PREF_AUTO_DETECT_KEYBOARD, true);
+        host.rows.addSwitch(content, host.getString(R.string.settings_pref_uri_default_english),
+                host.getString(R.string.settings_pref_uri_default_english_detail),
+                KeyboardLayoutPolicy.PREF_URI_DEFAULT_ENGLISH, false);
+        addClearAppLayoutMemoryRow(content);
         host.rows.addSwitch(content, host.getString(R.string.settings_pref_mixed_english), "mixed_english", true);
         host.rows.addSwitch(content, host.getString(R.string.settings_pref_paired_punctuation), "paired_punctuation", true);
         host.rows.addSwitch(content, host.getString(R.string.settings_pref_gesture_hints), "gesture_hints", true);
@@ -103,7 +116,8 @@ final class SettingsInputLayoutPage {
                 host.getString(R.string.settings_help_voice_input_detail));
         host.addSubheading(content, host.getString(R.string.settings_input_hardware_keyboard));
         host.rows.addSwitch(content, host.getString(R.string.settings_pref_hw_keyboard_enabled), "hw_keyboard_enabled", true);
-        host.rows.addSwitch(content, host.getString(R.string.settings_pref_hw_keyboard_hide_soft), "hw_keyboard_hide_soft", true);
+        host.rows.addSwitch(content, host.getString(R.string.settings_pref_hw_keyboard_hide_soft),
+                KeyboardPlacement.PREF_HARDWARE_COMPACT, false);
         host.rows.addSwitch(content, host.getString(R.string.settings_pref_auto_commit), "auto_commit", false);
         host.rows.addChoice(content, host.getString(R.string.settings_pref_space_behavior), "space_behavior",
                 host.getResources().getStringArray(R.array.settings_pref_space_behavior_options), new String[]{"select", "space"});
@@ -181,6 +195,55 @@ final class SettingsInputLayoutPage {
         note.setPadding(host.dp(SettingsUi.CARD_INSET), host.dp(4),
                 host.dp(SettingsUi.CARD_INSET), host.dp(8));
         parent.addView(note, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void addClearAppLayoutMemoryRow(LinearLayout parent) {
+        UiTokens.Palette palette = host.palette();
+        LinearLayout row = new LinearLayout(host);
+        row.setTag("setting-choice");
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(host.dp(SettingsUi.CARD_INSET), host.dp(10), host.dp(SettingsUi.CARD_INSET), host.dp(10));
+        row.setMinimumHeight(host.dp(SettingsUi.ROW_MIN_HEIGHT));
+        TextView title = host.text(host.getString(R.string.settings_pref_clear_app_layout_memory),
+                UiTokens.BODY_SP, palette.textPrimary);
+        TextView summary = host.text("", UiTokens.CAPTION_SP, palette.textSecondary);
+        LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(-1, -2);
+        summaryParams.topMargin = host.dp(3);
+        row.addView(title, new LinearLayout.LayoutParams(-1, -2));
+        row.addView(summary, summaryParams);
+        Runnable refreshSummary = () -> {
+            int count = KeyboardLayoutPolicy.rememberedAppCount(host);
+            String detail = count > 0
+                    ? host.getString(R.string.settings_pref_clear_app_layout_memory_count, count)
+                    : host.getString(R.string.settings_pref_clear_app_layout_memory_empty);
+            summary.setText(detail);
+            row.setContentDescription(host.getString(R.string.settings_label_summary, title.getText(), detail));
+        };
+        refreshSummary.run();
+        host.bindPalette(row, () -> {
+            title.setTextColor(palette.textPrimary);
+            summary.setTextColor(palette.textSecondary);
+            row.setBackground(host.pressableRoundRect(Color.TRANSPARENT, palette.surfaceMuted, SettingsUi.CONTROL_RADIUS));
+        });
+        row.setFocusable(true);
+        row.setOnClickListener(v -> {
+            if (KeyboardLayoutPolicy.rememberedAppCount(host) <= 0) {
+                Toast.makeText(host, R.string.settings_pref_clear_app_layout_memory_empty, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            AlertDialog dialog = new AlertDialog.Builder(host)
+                    .setTitle(R.string.settings_pref_clear_app_layout_memory)
+                    .setMessage(R.string.settings_pref_clear_app_layout_memory_confirm)
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("清除", (popup, which) -> {
+                        KeyboardLayoutPolicy.clearAppMemory(host);
+                        refreshSummary.run();
+                        Toast.makeText(host, R.string.settings_pref_clear_app_layout_memory_done, Toast.LENGTH_SHORT).show();
+                    }).create();
+            RoundedCardPopup.showDialog(dialog);
+        });
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private boolean toolbarChoiceAvailable(int slot, String choice) {

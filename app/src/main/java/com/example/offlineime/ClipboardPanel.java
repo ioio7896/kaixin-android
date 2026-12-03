@@ -40,7 +40,7 @@ final class ClipboardPanel extends LinearLayout {
     private final java.util.function.BiConsumer<View, RoundedCardPopup> menus;
     private final java.util.function.BooleanSupplier expandedState;
     private final Runnable toggleExpanded;
-    private TextView expandButton;
+    private android.widget.ImageButton expandButton;
 
     public ClipboardPanel(Context context) {
         this(context, KeyboardView.requireService(context), KeyboardTheme.from(context, false),
@@ -208,23 +208,33 @@ final class ClipboardPanel extends LinearLayout {
         LinearLayout chip = new LinearLayout(getContext());
         chip.setOrientation(HORIZONTAL);
         chip.setGravity(Gravity.CENTER_VERTICAL);
-        chip.setBackground(roundRect(theme.key, 10));
+        GradientDrawable chipBg = roundRect(theme.keySurface, 16);
+        chipBg.setStroke(Math.max(1, dp(1)), theme.keyBorder);
+        chip.setBackground(chipBg);
+        android.widget.ImageView searchIcon = new android.widget.ImageView(getContext());
+        searchIcon.setImageResource(R.drawable.ic_panel_search);
+        searchIcon.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        searchIcon.setColorFilter(theme.toolbarIcon, android.graphics.PorterDuff.Mode.SRC_IN);
+        searchIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LayoutParams searchIconLp = new LayoutParams(dp(16), dp(16));
+        searchIconLp.setMargins(dp(8), 0, dp(2), 0);
+        chip.addView(searchIcon, searchIconLp);
         TextView text = new TextView(getContext());
-        text.setText(getContext().getString(R.string.panel_search_query, query));
+        text.setText(query);
         text.setTextSize(13);
         text.setTextColor(theme.text);
         text.setSingleLine(true);
         text.setEllipsize(android.text.TextUtils.TruncateAt.END);
         text.setGravity(Gravity.CENTER_VERTICAL);
-        text.setPadding(dp(8), 0, dp(4), 0);
+        text.setPadding(dp(4), 0, dp(4), 0);
         text.setContentDescription("搜索剪贴板，当前：" + query);
         text.setOnClickListener(v -> callback.onKey("搜索剪贴板"));
         chip.addView(text, new LayoutParams(0, -1, 1f));
-        TextView clear = new TextView(getContext());
-        clear.setText("×");
-        clear.setTextSize(18);
-        clear.setTextColor(blendColor(theme.text, theme.key, 0.25f));
-        clear.setGravity(Gravity.CENTER);
+        android.widget.ImageView clear = new android.widget.ImageView(getContext());
+        clear.setImageResource(R.drawable.ic_panel_close);
+        clear.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        clear.setPadding(dp(7), dp(7), dp(7), dp(7));
+        clear.setColorFilter(theme.toolbarIcon, android.graphics.PorterDuff.Mode.SRC_IN);
         clear.setContentDescription("清除剪贴板搜索");
         clear.setOnClickListener(v -> callback.onKey("清除剪贴板搜索"));
         chip.addView(clear, new LayoutParams(dp(30), -1));
@@ -253,23 +263,23 @@ final class ClipboardPanel extends LinearLayout {
     }
 
     private void addExpandToggle(LinearLayout row) {
-        TextView button = new TextView(getContext());
-        button.setTextSize(15);
-        button.setTextColor(theme.accent);
-        button.setGravity(Gravity.CENTER);
+        android.widget.ImageButton button = new android.widget.ImageButton(getContext());
+        button.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        button.setPadding(dp(7), dp(7), dp(7), dp(7));
+        button.setColorFilter(theme.accent, android.graphics.PorterDuff.Mode.SRC_IN);
         button.setOnClickListener(v -> {
             toggleExpanded.run();
             updateExpandButton();
         });
         expandButton = button;
         updateExpandButton();
-        row.addView(button, new LayoutParams(dp(32), dp(36)));
+        row.addView(button, new LayoutParams(dp(34), dp(36)));
     }
 
     private void updateExpandButton() {
         if (expandButton == null) return;
         boolean expanded = expandedState.getAsBoolean();
-        expandButton.setText(expanded ? "⤡" : "⤢");
+        expandButton.setImageResource(expanded ? R.drawable.ic_panel_collapse : R.drawable.ic_panel_expand);
         expandButton.setBackground(panelButtonBackground(expanded));
         expandButton.setContentDescription(expanded ? "恢复默认面板高度" : "展开面板高度");
     }
@@ -308,11 +318,11 @@ final class ClipboardPanel extends LinearLayout {
         LinearLayout header = new LinearLayout(getContext());
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(2), 0, dp(4), 0);
-        TextView back = new TextView(getContext());
-        back.setText("‹");
-        back.setTextSize(26);
-        back.setTextColor(theme.accent);
-        back.setGravity(Gravity.CENTER);
+        android.widget.ImageButton back = new android.widget.ImageButton(getContext());
+        back.setImageResource(R.drawable.ic_panel_back);
+        back.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        back.setPadding(dp(7), dp(7), dp(7), dp(7));
+        back.setColorFilter(theme.accent, android.graphics.PorterDuff.Mode.SRC_IN);
         back.setContentDescription("返回键盘");
         back.setBackground(panelButtonBackground(false));
         back.setOnClickListener(v -> callback.onKey("返回"));
@@ -451,13 +461,11 @@ final class ClipboardPanel extends LinearLayout {
         LinearLayout card = new LinearLayout(getContext());
         card.setOrientation(HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(compact ? 8 : 10), dp(6), dp(2), dp(6));
-        int rowColor = (index & 1) == 0 ? theme.key
-                : blendColor(theme.function, theme.accent, dark ? 0.12f : 0.08f);
+        card.setPadding(dp(compact ? 10 : 12), dp(7), dp(2), dp(7));
+        int rowColor = theme.keySurface;
         GradientDrawable cardBackground = roundRect(selected
-                ? blendColor(rowColor, theme.accent, dark ? 0.30f : 0.16f) : rowColor, 10);
-        cardBackground.setStroke(dp(selected ? 2 : 1), selected ? theme.accent
-                : blendColor(rowColor, theme.text, dark ? 0.18f : 0.10f));
+                ? blendColor(theme.key, theme.accent, dark ? 0.30f : 0.14f) : rowColor, 12);
+        cardBackground.setStroke(selected ? dp(2) : Math.max(1, dp(1)), selected ? theme.accent : theme.keyBorder);
         card.setBackground(cardBackground);
         LinearLayout preview = new LinearLayout(getContext());
         preview.setOrientation(VERTICAL);
@@ -467,6 +475,19 @@ final class ClipboardPanel extends LinearLayout {
         content.setTextColor(theme.text);
         content.setMaxLines(2);
         content.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout metaRow = new LinearLayout(getContext());
+        metaRow.setOrientation(HORIZONTAL);
+        metaRow.setGravity(Gravity.CENTER_VERTICAL);
+        if (entry.pinned) {
+            android.widget.ImageView pin = new android.widget.ImageView(getContext());
+            pin.setImageResource(R.drawable.ic_panel_pin);
+            pin.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+            pin.setColorFilter(theme.accent, android.graphics.PorterDuff.Mode.SRC_IN);
+            pin.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LayoutParams pinLp = new LayoutParams(dp(12), dp(12));
+            pinLp.rightMargin = dp(4);
+            metaRow.addView(pin, pinLp);
+        }
         TextView metadata = new TextView(getContext());
         String time = clipboardTime(entry.timestamp);
         if (compact) {
@@ -484,11 +505,12 @@ final class ClipboardPanel extends LinearLayout {
         metadata.setTextSize(compact ? 10 : 10.5f);
         metadata.setSingleLine(true);
         metadata.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        metadata.setTextColor(blendColor(theme.text, rowColor, 0.28f));
+        metadata.setTextColor(blendColor(theme.text, theme.key, 0.36f));
+        metaRow.addView(metadata, new LayoutParams(0, -2, 1f));
         preview.addView(content, new LayoutParams(-1, -2));
         LayoutParams metadataParams = new LayoutParams(-1, -2);
-        metadataParams.setMargins(0, dp(2), 0, 0);
-        preview.addView(metadata, metadataParams);
+        metadataParams.setMargins(0, dp(3), 0, 0);
+        preview.addView(metaRow, metadataParams);
         card.addView(preview, new LayoutParams(0, -2, 1f));
         card.setContentDescription((multiSelect ? (selected ? "已选择：" : "选择：") : "粘贴剪贴板内容：")
                 + entry.text + (entry.pinned ? "，已固定" : ""));
@@ -530,8 +552,10 @@ final class ClipboardPanel extends LinearLayout {
         LinearLayout card = new LinearLayout(getContext());
         card.setOrientation(HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(compact ? 8 : 10), dp(7), dp(2), dp(7));
-        card.setBackground(roundRect(theme.key, 10));
+        card.setPadding(dp(compact ? 10 : 12), dp(8), dp(2), dp(8));
+        GradientDrawable phraseBg = roundRect(theme.keySurface, 12);
+        phraseBg.setStroke(Math.max(1, dp(1)), theme.keyBorder);
+        card.setBackground(phraseBg);
         TextView content = new TextView(getContext());
         content.setText(phrase.text);
         content.setTextSize(compact ? 13 : 14);

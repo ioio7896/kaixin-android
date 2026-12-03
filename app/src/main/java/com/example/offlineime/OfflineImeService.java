@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.text.InputType;
 import android.view.KeyEvent;
@@ -29,10 +30,9 @@ import java.util.concurrent.Future;
 public class OfflineImeService extends InputMethodService implements KeyboardView.Callback {
     enum Mode { PINYIN, NINE, STROKE, ENGLISH, SYMBOLS }
     private static final long NEXT_WORD_PREDICTION_WINDOW_MS = 10_000L;
-    private static final String KEYBOARD_STATE_PREFERENCES = "keyboard_state";
-    private static final String LAST_KEYBOARD_MODE = "last_keyboard_mode";
-    private static final String LAST_CHINESE_MODE = "last_chinese_mode";
+    private static final String KEYBOARD_STATE_PREFERENCES = KeyboardLayoutPolicy.KEYBOARD_STATE_PREFERENCES;
     private static final String ENGLISH_WORD_MODE = "english_word_mode";
+    private final KeyboardLayoutPolicy layoutPolicy = new KeyboardLayoutPolicy();
 
     private PinyinDictionary dictionary;
     private KeyboardView keyboardView;
@@ -241,6 +241,8 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     private volatile java.util.Set<String> blockedWords = java.util.Collections.emptySet();
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener settingsListener = (preferences, name) -> {
         refreshCachedPreferences();
+        if (name == null || KeyboardPlacement.PREF_HARDWARE_COMPACT.equals(name) || "hw_keyboard_enabled".equals(name))
+            hardwareSoftExpanded = false;
         ImePerformanceMonitor.refreshLoggingEnabled(this);
         if (name == null || "blocked_words_revision".equals(name)) reloadBlockedWordsCache();
         if ("key_preview".equals(name) && keyPreview != null && !preferences.getBoolean(name, true))
@@ -346,8 +348,8 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 editorSession.sensitive, dictionary);
     }
 
-    List<PinyinPathEditor.Segment> ninePinyinChoiceSegments() {
-        return composingSession.ninePinyinChoiceSegments(focusedPinyinSegment(), isShuangpin(), dictionary);
+    List<PinyinPathEditor.Segment> ninePinyinChoiceSegments(PinyinPathEditor.Segment focus) {
+        return composingSession.ninePinyinChoiceSegments(focus, isShuangpin(), dictionary);
     }
     private PinyinPathEditor.Query pathQuery() {
         return composingSession.pathQuery(mode, isShuangpin());
@@ -421,6 +423,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                     || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
             if (clipboardHistory != null) clipboardHistory.releaseMemory();
             if (voiceInput != null) voiceInput.trimMemory();
+            KeyboardBackgroundStore.trimMemory();
         }
     }
 
@@ -439,7 +442,9 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     @Override public boolean onShowInputRequested(int flags, boolean configChange) {
-        boolean accepted = super.onShowInputRequested(flags, configChange);
+        // The framework also rejects implicit requests on devices that report a hardware keyboard.
+        // Our non-fullscreen input view handles both the full keyboard and the optional compact bar.
+        boolean accepted = onEvaluateInputViewShown();
         logImeLifecycle("show_request accepted=" + accepted + " flags=" + flags
                 + " configChange=" + configChange);
         return accepted;
@@ -447,6 +452,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     @Override public void onWindowShown() {
         super.onWindowShown();
+        syncImeNavigationBar();
         startClipboardListenerIfNeeded();
         logImeLifecycle("window_shown");
     }
@@ -469,18 +475,16 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     @Override public boolean onEvaluateInputViewShown() {
-        boolean base = super.onEvaluateInputViewShown();
-        if (base) return true;
-        android.content.SharedPreferences p = settingsPreferences != null
-                ? settingsPreferences : getSharedPreferences("settings", MODE_PRIVATE);
-        return KeyboardPlacement.hardwareKeyboardConnected(this)
-                && p.getBoolean("hw_keyboard_enabled", true);
+        return super.onEvaluateInputViewShown() || KeyboardPlacement.hardwareKeyboardConnected(this);
     }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (!KeyboardPlacement.hardwareKeyboardConnected(this)) hardwareSoftExpanded = false;
-        if (keyboardView != null) keyboardView.setDark(isDarkMode());
+        if (keyboardView != null) {
+            keyboardView.setDark(isDarkMode());
+            keyboardView.invalidateTheme();
+        }
         updateInputViewLayout();
         if (keyboardView != null) refresh();
     }
@@ -544,6 +548,38 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             params.gravity = originalImeWindowGravity; params.x = originalImeWindowX; params.y = originalImeWindowY;
             window.setAttributes(params); window.setBackgroundDrawable(originalImeWindowBackground);
             customImeWindowLayout = false;
+        }
+        syncImeNavigationBar();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void syncImeNavigationBar() {
+        android.app.Dialog dialog = getWindow();
+        android.view.Window window = dialog == null ? null : dialog.getWindow();
+        if (window == null) return;
+        KeyboardTheme activeTheme = KeyboardTheme.from(this, isDarkMode());
+        boolean floating = !handwritingShown && !isHardwareCompactMode()
+                && KeyboardPlacement.floating(this, getSharedPreferences("settings", MODE_PRIVATE));
+        int navColor = floating ? Color.TRANSPARENT : activeTheme.background;
+        window.setNavigationBarColor(navColor);
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            window.setNavigationBarDividerColor(Color.TRANSPARENT);
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            window.setNavigationBarContrastEnforced(false);
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(activeTheme.isDark ? 0 : mask, mask);
+            }
+        } else {
+            View decor = window.getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            if (activeTheme.isDark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            else flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility(flags);
         }
     }
 
@@ -695,18 +731,20 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         lastChineseCommitAt = 0;
         if (nextWordPredictionExpiry != null) mainHandler.removeCallbacks(nextWordPredictionExpiry);
         nextWordPredictionExpiry = null;
-        int cls = info == null ? 0 : (info.inputType & InputType.TYPE_MASK_CLASS);
+        int inputType = info == null ? InputType.TYPE_CLASS_TEXT : info.inputType;
         editorSession.layout = classifyEditorLayout(info);
-        editorSession.numeric = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE || cls == InputType.TYPE_CLASS_DATETIME;
-        editorSession.forcedLayout = editorSession.numeric || "email".equals(editorSession.layout)
-                || "uri".equals(editorSession.layout);
+        editorSession.numeric = EditorSession.isNumericInput(inputType);
+        editorSession.password = EditorSession.isTextPassword(inputType);
+        boolean ownWordCode = isOwnWordEditor(info) && "offlineime-word-code".equals(info.privateImeOptions);
+        editorSession.forcedLayout = editorSession.numeric || editorSession.password || ownWordCode;
         invalidateCandidates();
         editorSession.sensitive = isSensitiveEditor(info);
         boolean clipboardSearchEditor = clipboardSearchDialogOpen && info != null
                 && getPackageName().equals(info.packageName) && "offlineime-panel-search".equals(info.privateImeOptions);
         if (clipboardSearchEditor) {
             // Internal keyword search may compose Chinese, but never learns or captures clipboard.
-            editorSession.sensitive = false; mode = restoreLastChineseMode(); editorSession.numeric = false; editorSession.forcedLayout = false;
+            editorSession.sensitive = false; mode = restoreLastChineseMode(); editorSession.numeric = false;
+            editorSession.password = false; editorSession.forcedLayout = false;
             return;
         }
         if (clipboardSearchDialogOpen && panelSearchRestoresEmoji && clipboardSearchRestorePanel
@@ -727,14 +765,13 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         clipboardSearchResumePending = false; clipboardSearchRestorePanel = false; clipboardSearchReturnEditorInfo = null;
         panelSearchRestoresEmoji = false;
         emojiSearchQuery = "";
-        englishWordMode = getSharedPreferences(KEYBOARD_STATE_PREFERENCES, MODE_PRIVATE)
-                .getBoolean(ENGLISH_WORD_MODE, true);
-        mode = editorSession.numeric ? Mode.SYMBOLS
-                : "email".equals(editorSession.layout) || "uri".equals(editorSession.layout) ? Mode.ENGLISH
-                : cls == InputType.TYPE_CLASS_TEXT ? restoreKeyboardMode() : Mode.ENGLISH;
-        if (isOwnWordEditor(info) && "offlineime-word-code".equals(info.privateImeOptions)) {
-            mode = Mode.ENGLISH; englishWordMode = false; editorSession.forcedLayout = true;
-        }
+        KeyboardLayoutPolicy.Resolution resolved = layoutPolicy.resolveInitialMode(
+                this, info, editorSession.layout, editorSession.numeric, editorSession.password, ownWordCode);
+        editorSession.forcedLayout = resolved.hardForced;
+        mode = resolved.mode;
+        englishWordMode = !resolved.disableEnglishWordMode
+                && getSharedPreferences(KEYBOARD_STATE_PREFERENCES, MODE_PRIVATE)
+                        .getBoolean(ENGLISH_WORD_MODE, true);
         toolsShown = false;
         clipboardShown = false;
         clipboardEnablePromptShown = false;
@@ -950,6 +987,14 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     @Override public void onKey(String key) {
         if (key == null || key.isEmpty()) return;
+        if ("展开软键盘".equals(key)) {
+            if (isHardwareCompactMode()) {
+                hardwareSoftExpanded = true;
+                updateInputViewLayout();
+                refresh();
+            }
+            return;
+        }
         selectionEdit.onKeyBegin(key);
         if ("语音".equals(key)) { beginVoiceInput(false); return; }
         if ("语音按住开始".equals(key)) { if (!voiceShown) beginVoiceInput(true); return; }
@@ -1146,6 +1191,32 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             }
             return;
         }
+        if (key.startsWith("快捷搜索表情:")) {
+            if (emojiShown && keyboardView != null) {
+                String tag = key.substring("快捷搜索表情:".length()).trim();
+                emojiSearchQuery = tag.equals(emojiSearchQuery) ? "" : tag;
+                keyboardView.showEmojiPanel(emojiSearchQuery);
+            }
+            return;
+        }
+        if ("添加自定义表情".equals(key)) {
+            if (emojiShown && mayRememberEdit()) showCustomEmojiDialog();
+            return;
+        }
+        if (key.startsWith("删除自定义表情:")) {
+            if (!emojiShown || !mayRememberEdit()) return;
+            EmojiPreferences.removeCustomEntry(getSharedPreferences("emoji", MODE_PRIVATE),
+                    key.substring("删除自定义表情:".length()));
+            if (keyboardView != null) keyboardView.refreshEmojiItems();
+            return;
+        }
+        if (key.startsWith("移除最近表情:")) {
+            if (!emojiShown || !mayRememberEdit()) return;
+            EmojiPreferences.removeRecent(getSharedPreferences("emoji", MODE_PRIVATE),
+                    EmojiCatalog.get(this), key.substring("移除最近表情:".length()));
+            if (keyboardView != null) keyboardView.refreshEmojiItems();
+            return;
+        }
         if (key.startsWith("收藏表情:") || key.startsWith("表情前移:") || key.startsWith("表情后移:")) {
             if (!emojiShown || !mayRememberEdit()) return;
             String glyph = key.substring(5);
@@ -1159,11 +1230,13 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             boolean skinTone = key.startsWith("表情肤色:");
             String glyph = key.substring(skinTone ? 5 : 3);
             if (WeChatEmojiCatalog.contains(glyph) && !settingsPreferences.getBoolean("emoji_legacy_markers", false)) return;
-            if (emojiShown && EmojiCatalog.visible(glyph) && clearComposing(true) && commit(glyph)) {
+            android.content.SharedPreferences emojiPrefs = getSharedPreferences("emoji", MODE_PRIVATE);
+            boolean allowed = EmojiCatalog.visible(glyph) || EmojiPreferences.isCustomEntry(emojiPrefs, glyph);
+            if (emojiShown && allowed && clearComposing(true) && commit(glyph)) {
                 if (skinTone && mayRememberEdit())
-                    EmojiPreferences.saveTone(getSharedPreferences("emoji", MODE_PRIVATE), EmojiCatalog.get(this), glyph);
+                    EmojiPreferences.saveTone(emojiPrefs, EmojiCatalog.get(this), glyph);
                 rememberEmoji(glyph);
-                if (keyboardView != null && emojiShown) keyboardView.refreshEmojiItems();
+                if (keyboardView != null && emojiShown) keyboardView.onEmojiCommitted(skinTone);
             }
             return;
         }
@@ -1278,10 +1351,6 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 if (!composingSession.isEmpty()) onCandidateExpand();
                 return;
             case "收起键盘":
-                // Persist synchronously before Android may stop the IME process.
-                // Phone/email/URI layouts are selected automatically and must
-                // not replace the user's explicit keyboard choice.
-                if (!editorSession.forcedLayout) rememberKeyboardMode(mode);
                 requestHideSelf(0);
                 return;
             case "设置":
@@ -1331,7 +1400,6 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 if (mode == Mode.SYMBOLS) { refresh(); return; }
                 modeBeforeSymbols = mode;
                 mode = Mode.SYMBOLS;
-                if (!editorSession.forcedLayout) rememberKeyboardMode(mode);
                 composingSession.clearInputOnly();
                 refresh();
                 return;
@@ -1434,7 +1502,6 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 if (closeTopPanel()) return;
                 if (mode == Mode.SYMBOLS) {
                     mode = modeBeforeSymbols;
-                    if (!editorSession.forcedLayout) rememberKeyboardMode(mode);
                     composingSession.clearInputOnly();
                 }
                 refresh(); return;
@@ -1464,11 +1531,6 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 capsLock = !capsLock;
                 shift = capsLock;
                 lastShiftTapUptime = 0;
-                refresh();
-                return;
-            case "展开软键盘":
-                hardwareSoftExpanded = !hardwareSoftExpanded;
-                updateInputViewLayout();
                 refresh();
                 return;
             case "停靠键盘":
@@ -1714,8 +1776,10 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             cancelCandidateWork();
             List<PinyinDictionary.Entry> predictions = dictionary.predict(
                     previousPreviousCommittedWord, previousCommittedWord, 3);
-            candidateSession.candidateResults = bindCandidateVersion(displayCandidates(queryMode,
-                    filterBlocked(filterChinesePredictions(predictions)), rawInput), key);
+            List<PinyinDictionary.Entry> displayed = displayCandidates(queryMode,
+                    filterBlocked(filterChinesePredictions(predictions)), rawInput);
+            candidateSession.candidateResults = bindCandidateVersion(
+                    appendNextWordEmojiSuggestions(displayed, previousCommittedWord), key);
             candidateSession.candidateResultKey = candidateSession.candidateCompleteKey = candidateSession.candidateSelectableKey = key;
             candidateSession.candidatePendingKey = "";
             candidateSession.candidateDisplayMode = queryMode;
@@ -1835,9 +1899,9 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         final String raw, constraint, previous2, previous;
         final int flags;
         final boolean creating, unavailable, nativeTraditional;
-        final String[] touches;
+        final int[] touches;
         CandidateLookup(Mode mode, String raw, String constraint, String previous2, String previous,
-                        int flags, boolean creating, boolean unavailable, boolean nativeTraditional, String[] touches) {
+                        int flags, boolean creating, boolean unavailable, boolean nativeTraditional, int[] touches) {
             this.mode = mode; this.raw = raw; this.constraint = constraint;
             this.previous2 = previous2; this.previous = previous; this.flags = flags;
             this.creating = creating; this.unavailable = unavailable;
@@ -1860,20 +1924,11 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         int flags = dictionary.flags(queryMode, creatingWord, names);
         boolean nativeTraditional = outputTraditional && (queryMode == Mode.PINYIN || queryMode == Mode.NINE);
         if (nativeTraditional) flags |= NativeEngine.FLAG_TRADITIONAL;
-        String[] touches = null;
+        int[] touches = null;
         if (context && queryMode == Mode.PINYIN && !isShuangpin() && !creatingWord && constraint == null) {
             if (spellingCorrectionEnabled)
                 flags |= NativeEngine.FLAG_SPELLING_CORRECTION;
-            if (touchCorrectionEnabled) {
-                List<TouchCorrectionModel.Variant> variants = composingSession.touchCorrection.variants(rawInput);
-                if (!variants.isEmpty()) {
-                    touches = new String[variants.size()];
-                    for (int i = 0; i < variants.size(); i++) {
-                        TouchCorrectionModel.Variant variant = variants.get(i);
-                        touches[i] = variant.penalty + ":" + variant.input;
-                    }
-                }
-            }
+            if (touchCorrectionEnabled) touches = composingSession.touchCorrection.alternatives(rawInput);
         }
         return new CandidateLookup(queryMode, rawInput, encoded,
                 context ? previousPreviousCommittedWord : "", context ? previousCommittedWord : "",
@@ -1908,11 +1963,10 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             return new PinyinDictionary.LookupResult(java.util.Collections.emptyList(), false);
         }
         PinyinDictionary.LookupResult result = dictionary.lookup(lookup.mode, lookup.raw, lookup.constraint,
-                lookup.previous2, lookup.previous, lookup.flags, limit, lookup.touches);
+                lookup.previous2, lookup.previous, lookup.flags, limit, lookup.touches, lookup.creating ? creationStrokes : "");
         List<PinyinDictionary.Entry> found = filterBlocked(result.entries);
-        if (lookup.creating) found = wordCreationController.filterCreationStrokes(found, creationStrokes);
         // Nine-key alias matches have no reading and can expand to any saved text.
-        else if (lookup.mode == Mode.NINE) found.removeIf(entry -> !entry.pronunciation.isEmpty() && !containsHan(entry.word));
+        if (!lookup.creating && lookup.mode == Mode.NINE) found.removeIf(entry -> !entry.pronunciation.isEmpty() && !containsHan(entry.word));
         return new PinyinDictionary.LookupResult(found, result.mayHaveMore);
     }
 
@@ -2094,12 +2148,68 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         return withEmojiCandidates(queryMode, rawQuery, result, leader);
     }
 
+    private boolean shouldSuppressEmojiCandidates() {
+        if (editorSession.sensitive || editorSession.forcedLayout
+                || "uri".equals(editorSession.layout) || "email".equals(editorSession.layout)) {
+            return true;
+        }
+        if (editorSession.info != null) {
+            int action = editorSession.info.imeOptions & EditorInfo.IME_MASK_ACTION;
+            if (action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_GO) return true;
+        }
+        return false;
+    }
+
+    private List<PinyinDictionary.Entry> appendNextWordEmojiSuggestions(
+            List<PinyinDictionary.Entry> words, String committed) {
+        if (!emojiCandidatesEnabled || committed == null || committed.isEmpty()
+                || !containsHan(committed) || shouldSuppressEmojiCandidates()
+                || clipboardSearchDialogOpen || wordCreationController.isActive()) {
+            return words;
+        }
+        String[] offers = dictionary != null ? dictionary.emojiSuggestions(committed) : null;
+        if (offers == null || offers.length == 0) offers = fallbackNextWordEmojis(committed);
+        if (offers == null || offers.length == 0) return words;
+        EmojiCatalog catalog = EmojiCatalog.get(this);
+        android.content.SharedPreferences prefs = getSharedPreferences("emoji", MODE_PRIVATE);
+        boolean personalize = mayRememberEdit();
+        ArrayList<PinyinDictionary.Entry> result = new ArrayList<>(words);
+        int added = 0;
+        for (String glyph : offers) {
+            if (!EmojiCatalog.visible(glyph)) continue;
+            String value = personalize ? EmojiPreferences.preferred(prefs, catalog, glyph) : glyph;
+            if (result.stream().anyMatch(entry -> value.equals(entry.word))) continue;
+            PinyinDictionary.Entry item = new PinyinDictionary.Entry(value, 0, PinyinDictionary.TIER_COMPOSED);
+            item.emojiSuggestion = true;
+            result.add(item);
+            if (++added >= 2) break;
+        }
+        return result;
+    }
+
+    private static String[] fallbackNextWordEmojis(String word) {
+        switch (word) {
+            case "生日快乐": return new String[]{"🎂", "🎉"};
+            case "新年快乐": case "过年好": return new String[]{"🧧", "🎉"};
+            case "晚安": return new String[]{"🌙", "😴"};
+            case "早安": case "早上好": return new String[]{"☀️", "🌅"};
+            case "恭喜": return new String[]{"🎉", "👏"};
+            case "谢谢": case "感谢": case "辛苦了": return new String[]{"🙏", "❤️"};
+            case "加油": return new String[]{"💪", "🔥"};
+            case "哈哈": case "哈哈哈": case "笑死": return new String[]{"😂", "🤣"};
+            case "抱抱": case "贴贴": return new String[]{"🤗", "🫶"};
+            case "收到": case "好的": return new String[]{"👌", "🫡"};
+            case "干杯": return new String[]{"🍻", "🥂"};
+            default: return null;
+        }
+    }
+
     private List<PinyinDictionary.Entry> withEmojiCandidates(Mode queryMode, String query,
             List<PinyinDictionary.Entry> words, PinyinDictionary.Entry leader) {
         if ((queryMode != Mode.PINYIN && queryMode != Mode.NINE) || query == null || query.isEmpty()
                 || leader == null || !containsHan(leader.originalWord)
-                || !emojiCandidatesEnabled
-                || editorSession.sensitive || clipboardSearchDialogOpen || wordCreationController.isActive()) return words;
+                || !emojiCandidatesEnabled || shouldSuppressEmojiCandidates()
+                || clipboardSearchDialogOpen || wordCreationController.isActive()) return words;
         String[] offers = dictionary.emojiSuggestions(leader.originalWord);
         for (int i = leader.wordSegments.size() - 1; (offers == null || offers.length == 0) && i >= 0; i--)
             offers = dictionary.emojiSuggestions(leader.wordSegments.get(i));
@@ -2268,6 +2378,12 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             return;
         }
         if (!composingSession.isEmpty()) {
+            if (mode == Mode.NINE && composingSession.unlockNinePathOnBackspace()) {
+                candidatePage = 0;
+                invalidateCandidates();
+                updateComposing();
+                return;
+            }
             if (composingSession.deleteBackward(mode)) {
                 if (composingSession.isEmpty()) wordCreationController.clearAssembly();
                 updateComposing();
@@ -2332,7 +2448,23 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     private void enter() {
         // Confirm the visible composition first. Sending requires a subsequent Enter.
-        if (!wordCreationController.isActive() && !composingSession.isEmpty()) { space(false); return; }
+        if (!wordCreationController.isActive() && !composingSession.isEmpty()) {
+            if (mode == Mode.PINYIN || mode == Mode.NINE) {
+                String text = mode == Mode.NINE ? composingSession.nineKeyEnterText(pinyinSegments())
+                        : composingSession.raw().replace("'", "");
+                if (!text.isEmpty() && !commit(text)) return;
+                composingSession.clearAll();
+                candidateExpanded = false;
+                updateComposing();
+                return;
+            }
+            if (mode == Mode.ENGLISH) {
+                finishEnglishText();
+                return;
+            }
+            space(false);
+            return;
+        }
         if (wordCreationController.isActive()) {
             if (!composingSession.isEmpty()) space(false);
             else wordCreationController.showCreationMenu();
@@ -2661,9 +2793,25 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         input.setText(emoji ? emojiSearchQuery : clipboardSearchQuery);
         if (emoji) input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
         input.setSelection(input.length());
+        KeyboardTheme searchTheme = KeyboardTheme.from(this, isDarkMode());
+        float density = getResources().getDisplayMetrics().density;
+        GradientDrawable searchBackground = new GradientDrawable();
+        searchBackground.setColor(searchTheme.key);
+        searchBackground.setCornerRadius(24f * density);
+        searchBackground.setStroke(Math.max(1, Math.round(density)), searchTheme.keyBorder);
+        input.setBackground(searchBackground);
+        input.setTextColor(searchTheme.keyForeground(false, false));
+        input.setHintTextColor(KeyboardTheme.readableText(
+                KeyboardTheme.mix(searchTheme.text, searchTheme.key, 0.35), searchTheme.key));
+        input.setPaddingRelative(Math.round(16f * density), Math.round(10f * density),
+                Math.round(16f * density), Math.round(10f * density));
+        android.widget.LinearLayout searchField = new android.widget.LinearLayout(this);
+        searchField.setPadding(Math.round(20f * density), Math.round(8f * density),
+                Math.round(20f * density), Math.round(8f * density));
+        searchField.addView(input, new android.widget.LinearLayout.LayoutParams(-1, -2));
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
                 .setTitle(emoji ? "搜索表情" : "搜索剪贴板")
-                .setView(input)
+                .setView(searchField)
                 .setPositiveButton("搜索", (d, which) -> {
                     if (emoji) emojiSearchQuery = input.getText().toString().trim();
                     else {
@@ -2696,6 +2844,55 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         }
         input.setOnEditorActionListener((v, action, event) -> {
             if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            return true;
+        });
+    }
+
+    private void showCustomEmojiDialog() {
+        if (clipboardSearchDialogOpen) return;
+        panelSearchRestoresEmoji = true;
+        emojiSearchReturnMode = mode;
+        clipboardSearchDialogOpen = true;
+        clipboardSearchRestorePanel = emojiShown;
+        clipboardSearchResumePending = false;
+        clipboardSearchReturnEditorInfo = editorSession.info;
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setPrivateImeOptions("offlineime-panel-search");
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setHint("输入颜文字、表情组合或符号（最多36字）");
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(36)});
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("添加自定义表情")
+                .setView(input)
+                .setPositiveButton("添加", (d, which) -> {
+                    String value = input.getText().toString().trim();
+                    if (!value.isEmpty() && mayRememberEdit()) {
+                        EmojiPreferences.addCustomEntry(getSharedPreferences("emoji", MODE_PRIVATE), value);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        attachPanelDialog(dialog);
+        dialog.setOnDismissListener(ignored -> restorePanelAfterDialog());
+        try {
+            dialog.show();
+        } catch (RuntimeException error) {
+            clipboardSearchDialogOpen = false;
+            clipboardSearchRestorePanel = false;
+            clipboardSearchReturnEditorInfo = null;
+            panelSearchRestoresEmoji = false;
+            refresh();
+            return;
+        }
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            input.requestFocus();
+        }
+        input.setOnEditorActionListener((v, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_DONE) return false;
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
             return true;
         });
@@ -2808,12 +3005,15 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 if (emojiShown && emojiSearchReturnMode != null) mode = emojiSearchReturnMode;
                 editorSession.info = restoreInfo;
                 editorSession.sensitive = isSensitiveEditor(restoreInfo);
-                int cls = restoreInfo.inputType & InputType.TYPE_MASK_CLASS;
-                editorSession.numeric = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
-                        || cls == InputType.TYPE_CLASS_DATETIME;
+                editorSession.numeric = EditorSession.isNumericInput(restoreInfo.inputType);
+                editorSession.password = EditorSession.isTextPassword(restoreInfo.inputType);
                 editorSession.layout = classifyEditorLayout(restoreInfo);
-                editorSession.forcedLayout = editorSession.numeric || "email".equals(editorSession.layout)
-                        || "uri".equals(editorSession.layout);
+                boolean restoreWordCode = isOwnWordEditor(restoreInfo)
+                        && "offlineime-word-code".equals(restoreInfo.privateImeOptions);
+                boolean autoDetect = SettingsRepository.preferences(this)
+                        .getBoolean(KeyboardLayoutPolicy.PREF_AUTO_DETECT_KEYBOARD, true);
+                editorSession.forcedLayout = restoreWordCode
+                        || (autoDetect && (editorSession.numeric || editorSession.password));
             }
             startClipboardListenerIfNeeded();
             refresh();
@@ -3073,7 +3273,6 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         }
         if (mode == Mode.SYMBOLS) {
             mode = modeBeforeSymbols;
-            if (!editorSession.forcedLayout) rememberKeyboardMode(mode);
             refresh();
             return true;
         }
@@ -3364,7 +3563,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             // The emoji view retains its rows and scroll position across candidate refreshes.
             // Category changes render explicitly through onKey.
             else if (emojiShown) keyboardView.showEmojiPanel(emojiSearchQuery);
-            else if (symbolsShown) return;
+            else if (symbolsShown) keyboardView.showSymbols();
             else if (layoutChooserShown) keyboardView.showLayoutChooser(mode);
             else if (candidateExpanded) {
                 List<PinyinDictionary.Entry> values = candidates();
@@ -3386,7 +3585,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     private void rememberEmoji(String emoji) {
         if (!mayRememberEdit() || emoji == null || emoji.isEmpty()) return;
-        EmojiPreferences.remember(getSharedPreferences("emoji", MODE_PRIVATE), emoji);
+        EmojiPreferences.remember(getSharedPreferences("emoji", MODE_PRIVATE), EmojiCatalog.get(this), emoji);
         candidateSession.candidateCache.evictAll();
     }
 
@@ -3395,49 +3594,18 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     private Mode restoreKeyboardMode() {
-        String fallback = getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .getString("default_layout", "qwerty").equals("nine") ? "NINE" : "PINYIN";
-        return savedMode(LAST_KEYBOARD_MODE, fallback, true, true);
+        return layoutPolicy.restoreGlobalMode(this);
     }
 
     private Mode restoreLastChineseMode() {
-        String fallback = getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .getString("default_layout", "qwerty").equals("nine") ? "NINE" : "PINYIN";
-        Mode restored = savedMode(LAST_CHINESE_MODE, fallback, false, false);
-        return restored == Mode.NINE ? Mode.NINE : restored == Mode.STROKE ? Mode.STROKE : Mode.PINYIN;
+        return layoutPolicy.restoreLastChineseMode(this);
     }
 
     private Mode restoreBeforeNumericMode() {
-        Mode fallback = restoreKeyboardMode();
-        if (fallback == Mode.SYMBOLS) fallback = restoreLastChineseMode();
-        return savedMode("before_numeric_mode", fallback.name(), true, false);
-    }
-
-    private Mode savedMode(String key, String fallback, boolean allowEnglish, boolean allowSymbols) {
-        String saved = getSharedPreferences(KEYBOARD_STATE_PREFERENCES, MODE_PRIVATE)
-                .getString(key, fallback);
-        try {
-            Mode restored = Mode.valueOf(saved);
-            if (restored == Mode.PINYIN || restored == Mode.NINE || restored == Mode.STROKE
-                    || allowEnglish && restored == Mode.ENGLISH
-                    || allowSymbols && restored == Mode.SYMBOLS) return restored;
-        } catch (IllegalArgumentException ignored) { }
-        return "NINE".equals(fallback) ? Mode.NINE : Mode.PINYIN;
+        return layoutPolicy.restoreBeforeNumericMode(this);
     }
 
     private void rememberKeyboardMode(Mode selected) {
-        if (selected != Mode.PINYIN && selected != Mode.NINE
-                && selected != Mode.STROKE && selected != Mode.ENGLISH
-                && selected != Mode.SYMBOLS) return;
-        android.content.SharedPreferences.Editor editor = getSharedPreferences(
-                KEYBOARD_STATE_PREFERENCES, MODE_PRIVATE).edit()
-                .putString(LAST_KEYBOARD_MODE, selected.name());
-        Mode beforeNumeric = selected == Mode.SYMBOLS ? modeBeforeSymbols : selected;
-        if (beforeNumeric != Mode.SYMBOLS) editor.putString("before_numeric_mode", beforeNumeric.name());
-        if (selected == Mode.PINYIN || selected == Mode.NINE || selected == Mode.STROKE)
-            editor.putString(LAST_CHINESE_MODE, selected.name());
-        // Update memory immediately; Android drains pending preference writes
-        // during component lifecycle transitions without blocking this callback.
-        editor.apply();
+        layoutPolicy.recordUserSelection(this, editorSession, selected);
     }
 }

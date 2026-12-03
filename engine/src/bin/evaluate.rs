@@ -233,6 +233,7 @@ fn evaluate_set(
             flags: if numeric { NINE_FLAGS } else { LETTER_FLAGS },
             limit: LIMIT,
             touch_corrections: &[],
+            creation_strokes: "",
         };
         let started = Instant::now();
         let candidates = engine.query(&request);

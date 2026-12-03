@@ -3,7 +3,10 @@ package com.example.offlineime;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.RelativeSizeSpan;
@@ -13,6 +16,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -67,8 +71,9 @@ final class CandidateHeaderView extends FrameLayout {
     private final LinearLayout candidateBar;
     private final HorizontalScrollView candidateScroll;
     private final LinearLayout candidates;
-    private final TextView expandCandidates;
+    private final ImageView expandCandidates;
     private final TextView composingReading;
+    private final GradientDrawable readingChipBackground = new GradientDrawable();
     private View expandedHeaderTitle;
 
     private final ArrayList<Integer> visibleCandidateIndexes = new ArrayList<>(15);
@@ -76,7 +81,7 @@ final class CandidateHeaderView extends FrameLayout {
     private int nextCandidateStripIndex;
     private boolean bindingCandidateStrip;
     private boolean candidateStripAppendPosted;
-    private int candidateTouches;
+    private boolean candidateTouched;
     private boolean candidateRefreshPending;
 
     private String renderedCandidateInput = "";
@@ -88,6 +93,9 @@ final class CandidateHeaderView extends FrameLayout {
     private String renderedCandidateSurfaceKey = "";
     private long activeStyleRevision;
     private int candidatePageStart;
+    private int styledExpandThemeKey;
+    private int styledReadingChipBg;
+    private boolean expandShowingClose;
 
     public CandidateHeaderView(Context context) {
         this(context, null);
@@ -108,17 +116,21 @@ final class CandidateHeaderView extends FrameLayout {
 
         composingReading = new TextView(context);
         composingReading.setGravity(Gravity.CENTER);
-        composingReading.setTextSize(UiTokens.CAPTION_SP);
+        composingReading.setTextSize(12.5f);
+        composingReading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         composingReading.setSingleLine(true);
+        composingReading.setIncludeFontPadding(false);
         composingReading.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        composingReading.setPadding(dp(8), 0, dp(8), 0);
-        composingReading.setMaxWidth(dp(92));
+        composingReading.setPadding(dp(9), dp(4), dp(9), dp(4));
+        composingReading.setMaxWidth(dp(104));
+        readingChipBackground.setCornerRadius(dp(8));
+        composingReading.setBackground(readingChipBackground);
         composingReading.setVisibility(GONE);
-        candidateBar.addView(composingReading, new LinearLayout.LayoutParams(-2, -1));
+        LinearLayout.LayoutParams readingParams = new LinearLayout.LayoutParams(-2, -2);
+        readingParams.setMargins(dp(6), 0, dp(4), 0);
+        candidateBar.addView(composingReading, readingParams);
 
         candidateScroll = new HorizontalScrollView(context) {
-            private boolean tracking;
-
             @Override protected void onScrollChanged(int x, int y, int oldX, int oldY) {
                 super.onScrollChanged(x, y, oldX, oldY);
                 scheduleCandidateStripAppend();
@@ -126,27 +138,21 @@ final class CandidateHeaderView extends FrameLayout {
 
             @Override public boolean dispatchTouchEvent(MotionEvent event) {
                 int action = event.getActionMasked();
-                if (action == MotionEvent.ACTION_DOWN) {
-                    tracking = true;
-                    candidateTouches++;
+                if (action == MotionEvent.ACTION_DOWN) candidateTouched = true;
+                boolean handled = super.dispatchTouchEvent(event);
+                if (candidateTouched && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                        || action == MotionEvent.ACTION_DOWN && !handled)) {
+                    candidateTouched = false;
+                    if (candidateRefreshPending && CandidateHeaderView.this.host != null)
+                        post(CandidateHeaderView.this.host::requestPendingRefresh);
+                    candidateRefreshPending = false;
                 }
-                try {
-                    return super.dispatchTouchEvent(event);
-                } finally {
-                    if (tracking && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
-                        tracking = false;
-                        candidateTouches = Math.max(0, candidateTouches - 1);
-                        if (candidateRefreshPending) {
-                            candidateRefreshPending = false;
-                            if (CandidateHeaderView.this.host != null) {
-                                post(CandidateHeaderView.this.host::requestPendingRefresh);
-                            }
-                        }
-                    }
-                }
+                return handled;
             }
         };
         candidateScroll.setHorizontalScrollBarEnabled(false);
+        candidateScroll.setHorizontalFadingEdgeEnabled(true);
+        candidateScroll.setFadingEdgeLength(dp(18));
         candidateScroll.setFillViewport(false);
         candidateScroll.addOnLayoutChangeListener((view, left, top, right, bottom,
                 oldLeft, oldTop, oldRight, oldBottom) -> scheduleCandidateStripAppend());
@@ -158,16 +164,12 @@ final class CandidateHeaderView extends FrameLayout {
         candidateScroll.addView(candidates, new HorizontalScrollView.LayoutParams(-2, -1));
         candidateBar.addView(candidateScroll, new LinearLayout.LayoutParams(0, -1, 1f));
 
-        expandCandidates = new TextView(context);
-        expandCandidates.setText("⌄");
-        expandCandidates.setTextSize(24);
-        expandCandidates.setGravity(Gravity.CENTER);
-        expandCandidates.setMinWidth(dp(UiTokens.MIN_TOUCH));
+        expandCandidates = new ImageView(context);
+        expandCandidates.setImageResource(R.drawable.ic_candidate_expand);
+        expandCandidates.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        expandCandidates.setPadding(dp(11), dp(11), dp(11), dp(11));
+        expandCandidates.setMinimumWidth(dp(UiTokens.MIN_TOUCH));
         expandCandidates.setContentDescription("展开候选词");
-        GradientDrawable expandBackground = new GradientDrawable();
-        expandBackground.setColor(Color.TRANSPARENT);
-        expandBackground.setCornerRadius(dp(UiTokens.RADIUS_CONTROL));
-        expandCandidates.setBackground(expandBackground);
         expandCandidates.setOnClickListener(view -> {
             if (this.host == null) return;
             KeyboardView.Callback cb = this.host.callback();
@@ -180,7 +182,9 @@ final class CandidateHeaderView extends FrameLayout {
                 cb.onCandidateExpand();
             }
         });
-        candidateBar.addView(expandCandidates, new LinearLayout.LayoutParams(dp(48), -1));
+        LinearLayout.LayoutParams expandParams = new LinearLayout.LayoutParams(dp(44), dp(38));
+        expandParams.rightMargin = dp(2);
+        candidateBar.addView(expandCandidates, expandParams);
 
         int initialHeight = dp(host == null ? 48 : host.candidateHeightDp());
         addView(candidateBar, new LayoutParams(-1, initialHeight, Gravity.TOP));
@@ -192,7 +196,7 @@ final class CandidateHeaderView extends FrameLayout {
     }
 
     boolean isCandidateTouched() {
-        return candidateTouches > 0;
+        return candidateTouched;
     }
 
     void markCandidateRefreshPending() {
@@ -249,7 +253,8 @@ final class CandidateHeaderView extends FrameLayout {
                 : getContext().getString(R.string.candidate_title_with_reading, title, reading));
         heading.setSingleLine(true);
         heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        heading.setTextSize(13);
+        heading.setTextSize(13.5f);
+        heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         heading.setTextColor(theme.text);
         heading.setGravity(Gravity.CENTER_VERTICAL);
         heading.setPadding(dp(12), 0, dp(12), 0);
@@ -259,7 +264,7 @@ final class CandidateHeaderView extends FrameLayout {
         TextView countLabel = new TextView(getContext());
         countLabel.setText(getContext().getString(R.string.candidate_count, count));
         countLabel.setTextSize(12);
-        countLabel.setTextColor(theme.text);
+        countLabel.setTextColor(theme.toolbarIcon);
         countLabel.setGravity(Gravity.CENTER);
         countLabel.setContentDescription("共" + count + "个候选词");
         titleRow.addView(countLabel, new LinearLayout.LayoutParams(dp(64), -1));
@@ -276,16 +281,15 @@ final class CandidateHeaderView extends FrameLayout {
     }
 
     void resetForRowsRemoved() {
-        candidateTouches = 0;
-        candidateRefreshPending = false;
+        cancelCandidateTouch();
         clearExpandedTitle();
         renderedCandidateWords = null;
         renderedCandidateMode = null;
         renderedCandidateSurfaceKey = "";
     }
 
-    void onDetachedCleanup() {
-        candidateTouches = 0;
+    void cancelCandidateTouch() {
+        candidateTouched = false;
         candidateRefreshPending = false;
     }
 
@@ -294,14 +298,18 @@ final class CandidateHeaderView extends FrameLayout {
                         boolean candidateFirstFramePending, long styleRevision, String surfaceKey) {
         if (host == null) return;
         KeyboardTheme theme = host.theme();
-        int fg = theme.text;
         if (!android.text.TextUtils.equals(composingReading.getText(), reading)) composingReading.setText(reading);
-        if (composingReading.getCurrentTextColor() != fg) composingReading.setTextColor(fg);
+        int chipBg = theme.candidateChipBackground;
+        if (styledReadingChipBg != chipBg) {
+            styledReadingChipBg = chipBg;
+            readingChipBackground.setColor(chipBg);
+        }
+        if (composingReading.getCurrentTextColor() != theme.candidateChipText)
+            composingReading.setTextColor(theme.candidateChipText);
         int readingVisibility = reading.isEmpty() ? GONE : VISIBLE;
         if (composingReading.getVisibility() != readingVisibility) composingReading.setVisibility(readingVisibility);
+
         boolean candidateInputChanged = !input.equals(renderedCandidateInput);
-        // Retain the disabled previous strip through every repaint while the current
-        // input awaits its first selectable frame.
         List<PinyinDictionary.Entry> displayWords = !candidateSurfaceReady && words.isEmpty()
                 && candidateFirstFramePending && !input.isEmpty()
                 && renderedCandidateInput != null && !renderedCandidateInput.isEmpty()
@@ -346,14 +354,26 @@ final class CandidateHeaderView extends FrameLayout {
                 slot.selectable = false;
                 if (slot.view.getVisibility() != GONE) slot.view.setVisibility(GONE);
             }
-            if (expandCandidates.getCurrentTextColor() != fg) expandCandidates.setTextColor(fg);
-            // The expanded page is useful even when a reading constraint leaves
-            // fewer candidates than the horizontal strip can hold.
+            int expandThemeKey = theme.toolbarIcon * 31 + theme.function * 17 + theme.accent;
+            if (styledExpandThemeKey != expandThemeKey) {
+                styledExpandThemeKey = expandThemeKey;
+                expandCandidates.setColorFilter(theme.toolbarIcon, PorterDuff.Mode.SRC_IN);
+                GradientDrawable pressedBg = new GradientDrawable();
+                pressedBg.setColor(blendColor(theme.background, theme.accent, theme.isDark ? 0.22f : 0.10f));
+                pressedBg.setCornerRadius(dp(10));
+                StateListDrawable states = new StateListDrawable();
+                states.addState(new int[]{android.R.attr.state_pressed}, pressedBg);
+                expandCandidates.setBackground(states);
+            }
             expandCandidates.setVisibility(typing ? VISIBLE : GONE);
             expandCandidates.setEnabled(candidateSurfaceReady);
             boolean showingNextWordPrediction = input.isEmpty() && !displayWords.isEmpty()
                     && (mode == OfflineImeService.Mode.PINYIN || mode == OfflineImeService.Mode.NINE);
-            expandCandidates.setText(showingNextWordPrediction ? "×" : "⌄");
+            if (expandShowingClose != showingNextWordPrediction) {
+                expandShowingClose = showingNextWordPrediction;
+                expandCandidates.setImageResource(showingNextWordPrediction
+                        ? R.drawable.ic_panel_close : R.drawable.ic_candidate_expand);
+            }
             expandCandidates.setContentDescription(showingNextWordPrediction ? "关闭下一词联想" : "展开候选词");
             candidateBar.setVisibility(typing ? VISIBLE : GONE);
             if ((candidateInputChanged || candidatePage != renderedCandidatePage)
@@ -375,8 +395,6 @@ final class CandidateHeaderView extends FrameLayout {
             bindingCandidateStrip = false;
             scheduleCandidateStripAppend();
         } else if (candidateEntriesChanged) {
-            // Identical labels need no view/layout work, but selection must use
-            // the newest entries (including their input version and reading).
             for (int i = 0; i < visibleCandidateIndexes.size(); i++) {
                 int index = visibleCandidateIndexes.get(i);
                 candidatePool.get(i).entry = displayWords.get(index);
@@ -399,7 +417,6 @@ final class CandidateHeaderView extends FrameLayout {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) slot.pressedEntry = slot.entry;
             else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) slot.pressedEntry = null;
         });
-        // Candidate touches only select words; holding must never open an editing menu.
         item.setLongClickable(false);
         return slot;
     }
@@ -462,8 +479,6 @@ final class CandidateHeaderView extends FrameLayout {
                                    String description, boolean first, KeyboardTheme theme, int gap,
                                    int number) {
         slot.candidateIndex = candidateIndex;
-        // Keep the existing node and let accessibility services respond to content
-        // changes; never clear and asynchronously steal their current focus.
         slot.word = word;
         if (number > 0) description = number + "，" + description;
         if (!description.equals(slot.description)) {
@@ -530,11 +545,13 @@ final class CandidateHeaderView extends FrameLayout {
         int vertical = expanded ? Math.round(2 * density) : 0;
         item.setPadding(padding, vertical, padding, vertical);
         item.setEllipsize(expanded ? style.pageEllipsize : android.text.TextUtils.TruncateAt.END);
-        item.setMinWidth(expanded ? 0 : Math.round(30 * density));
+        item.setMinWidth(expanded ? 0 : Math.round(34 * density));
         item.setMinHeight(expanded ? 0 : Math.round(style.barHeight(item.getContext()) * density));
-        int divider = blendColor(theme.background, theme.text, theme.isDark ? 0.25f : 0.13f);
-        int pressed = blendColor(theme.background, theme.accent, theme.isDark ? 0.22f : 0.09f);
-        item.setBackground(new CandidateCellDrawable(divider, pressed, expanded, density));
+        int divider = KeyboardTheme.withAlpha(theme.text, theme.isDark ? 0x26 : 0x1a);
+        int pressed = theme.candidatePressedBackground;
+        int highlight = accent ? theme.candidateHighlight : Color.TRANSPARENT;
+        int indicator = accent ? KeyboardTheme.withAlpha(theme.accent, 0xc8) : Color.TRANSPARENT;
+        item.setBackground(new CandidateCellDrawable(divider, pressed, highlight, indicator, accent, expanded, density));
     }
 
     private static boolean sameCandidateWords(List<PinyinDictionary.Entry> left,

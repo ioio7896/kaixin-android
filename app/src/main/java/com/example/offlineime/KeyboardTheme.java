@@ -2,29 +2,59 @@ package com.example.offlineime;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.content.res.Resources;
+import android.graphics.Typeface;
+import android.os.Build;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
 /** 集中的主题令牌，所有键盘控件使用同一套颜色和尺寸。 */
 public final class KeyboardTheme {
+    static final String PREF_SKIN = "theme";
+    static final String PREF_KEY_STYLE = "key_style";
+    static final String STYLE_SCULPTED = "sculpted";
+    static final String STYLE_SOFT_FLAT = "soft_flat";
+    static final String STYLE_BORDERLESS = "borderless";
+    static final int DEFAULT_RADIUS = 8;
+    static final int DEFAULT_GAP = 2;
+    static final int DEFAULT_KEY_WEIGHT = 500;
+    static final String SKIN_IOS_WARM = "ios_warm";
+    static final String SKIN_MATERIAL_YOU = "material_you";
+
     /** Palette order: canvas, letter keys, function keys, accent, text. */
     static final class Skin {
-        final String id, label;
+        final String id, label, subtitle, preferredStyle;
         private final int[] light, dark;
+
         Skin(String id, String label, int[] light, int[] dark) {
+            this(id, label, "", null, light, dark);
+        }
+
+        Skin(String id, String label, String subtitle, String preferredStyle, int[] light, int[] dark) {
             this.id = id;
             this.label = label;
+            this.subtitle = subtitle;
+            this.preferredStyle = preferredStyle;
             this.light = light;
             this.dark = dark;
         }
     }
 
     static final List<Skin> SKINS = Collections.unmodifiableList(Arrays.asList(
-            original("system", "默认蓝", 0xff3478f6),
-            original("ocean", "海洋蓝", 0xff237bc4),
-            original("mint", "薄荷绿", 0xff159570),
-            original("violet", "优雅紫", 0xff7657d9),
+            new Skin(SKIN_IOS_WARM, "温润立体", "iOS / 微信键帽风", STYLE_SCULPTED,
+                    new int[]{0xffe9e5e0, 0xfffffdfa, 0xffd9d3cc, 0xff2465c4, 0xff28252a},
+                    new int[]{0xff211f23, 0xff3c393e, 0xff302d32, 0xff88b7ff, 0xfff8f3ee}),
+            new Skin(SKIN_MATERIAL_YOU, "柔和极简",
+                    Build.VERSION.SDK_INT >= 31 ? "Material You 动态取色" : "Gboard 柔和极简风",
+                    STYLE_SOFT_FLAT,
+                    new int[]{0xffedf1f8, 0xffffffff, 0xffd7e2f5, 0xff2b62d6, 0xff1b2330},
+                    new int[]{0xff13161c, 0xff252a35, 0xff313a4b, 0xff8ab4f8, 0xffeef2f9}),
+            original("system", "默认蓝", 0xff3478f6, 0xff6ea4ff),
+            original("ocean", "海洋蓝", 0xff237bc4, 0xff6cb8f6),
+            original("mint", "薄荷绿", 0xff159570, 0xff5cd6b0),
+            original("violet", "优雅紫", 0xff7657d9, 0xffb49bff),
             new Skin("classic_bw", "黑白经典",
                     new int[]{0xffe9e9e9, 0xffffffff, 0xffd6d6d6, 0xff303030, 0xff202020},
                     new int[]{0xff121212, 0xff292929, 0xff414141, 0xfff0f0f0, 0xfff5f5f5}),
@@ -84,10 +114,10 @@ public final class KeyboardTheme {
                     new int[]{0xff1b2627, 0xff2c3c3d, 0xff405556, 0xffafd4d4, 0xffedf8f7})
     ));
 
-    private static Skin original(String id, String label, int accent) {
+    private static Skin original(String id, String label, int lightAccent, int darkAccent) {
         return new Skin(id, label,
-                new int[]{0xffeef0f5, 0xffffffff, 0xffdfe4ed, accent, 0xff30343b},
-                new int[]{0xff17191d, 0xff343941, 0xff4a515c, accent, 0xffffffff});
+                new int[]{0xffeef0f5, 0xffffffff, 0xffdfe4ed, lightAccent, 0xff30343b},
+                new int[]{0xff17191d, 0xff343941, 0xff4a515c, darkAccent, 0xffffffff});
     }
 
     static Skin skin(String id) {
@@ -95,51 +125,190 @@ public final class KeyboardTheme {
         return SKINS.get(0);
     }
 
+    static Skin selectedSkin(SharedPreferences preferences) {
+        return skin(preferences.getString(PREF_SKIN, SKIN_IOS_WARM));
+    }
+
+    static String keyStyle(SharedPreferences preferences, Skin skin) {
+        String fallback = skin.preferredStyle == null ? STYLE_SCULPTED : skin.preferredStyle;
+        return normalizeKeyStyle(preferences.getString(PREF_KEY_STYLE, fallback));
+    }
+
+    static String normalizeKeyStyle(String value) {
+        if (STYLE_SOFT_FLAT.equals(value) || STYLE_BORDERLESS.equals(value)) return value;
+        return STYLE_SCULPTED;
+    }
+
+    static int normalizeKeyWeight(int value) {
+        if (value <= 420) return 400;
+        if (value >= 580) return 600;
+        return 500;
+    }
+
     public final int background, key, function, accent, text;
     public final boolean isDark;
     public final float radius, font, gap;
-    private final int candidateHighlight, candidatePrimaryText, candidateRegularText;
+    public final String skinId, keyStyle;
+    public final int keyWeight;
+    public final boolean hasCustomBackground;
+    public final int customBgDim;
+    public final int topDivider, toolbarIcon, keyShadow, keyHighlight, keyBorder;
+    public final int accentForeground, accentPressed, accentShadow;
+    public final int keySurface, functionSurface;
+    public final int candidateHighlight, candidatePressedBackground, candidateChipBackground, candidateChipText;
+    private final int keyText, functionText, spaceText;
+    private final int candidatePrimaryText, candidateRegularText;
     private final int candidatePressedPrimaryText, candidatePressedText;
-    private KeyboardTheme(int b, int k, int f, int a, int t, float r, float fs, float g, boolean dark) {
-        background=b; key=k; function=f; accent=a; text=t; radius=r; font=fs; gap=g; isDark=dark;
-        candidateHighlight = mix(key, accent, dark ? 0.18 : 0.12);
+    private final Typeface keyTypeface;
+    final Typeface actionTypeface;
+    final ColorStateList accentTextColors;
+
+    private KeyboardTheme(String skinId, int b, int k, int f, int a, int t, float r, float fs, float g,
+                          boolean dark, String style, int weight, boolean customBg, int bgDim) {
+        this.skinId = skinId;
+        background = b; key = k; function = f; accent = a; text = t;
+        radius = r; font = fs; gap = g; isDark = dark;
+        keyStyle = normalizeKeyStyle(style);
+        keyWeight = normalizeKeyWeight(weight);
+        hasCustomBackground = customBg;
+        customBgDim = bgDim;
+
+        topDivider = withAlpha(dark ? 0xffffffff : 0xff000000, dark ? 0x16 : 0x12);
+        toolbarIcon = withAlpha(text, dark ? 0xcc : 0xbf);
+        keyShadow = dark ? mix(b, 0xff000000, 0.58) : mix(b, 0xff0f172a, 0.24);
+        keyHighlight = withAlpha(0xffffffff, dark ? 0x14 : 0x80);
+        keyBorder = withAlpha(dark ? 0xffffffff : 0xff0f172a, dark ? 0x14 : 0x10);
+
+        accentForeground = contrast(0xffffffff, accent) >= 4.5
+                ? 0xffffffff : readableText(0xff141820, accent);
+        accentPressed = dark ? mix(accent, 0xffffffff, 0.14) : mix(accent, 0xff000000, 0.14);
+        accentTextColors = new ColorStateList(new int[][]{new int[]{android.R.attr.state_pressed}, new int[0]},
+                new int[]{readableText(accentForeground, accentPressed), accentForeground});
+        accentShadow = mix(accent, 0xff000000, dark ? 0.36 : 0.28);
+
+        keySurface = customBg ? withAlpha(key, dark ? 0xd2 : 0xdc) : key;
+        functionSurface = customBg ? withAlpha(function, dark ? 0xc2 : 0xc8) : function;
+        int letterBackground = isBorderless() ? background : key;
+        int controlBackground = isBorderless() ? mix(background, function, dark ? 0.38 : 0.35) : function;
+        keyText = readableText(text, letterBackground);
+        functionText = readableText(text, controlBackground);
+        spaceText = readableText(mix(text, letterBackground, 0.28), letterBackground);
+
+        candidateHighlight = mix(key, accent, dark ? 0.22 : 0.13);
+        candidatePressedBackground = mix(background, accent, dark ? 0.24 : 0.12);
+        candidateChipBackground = mix(background, accent, dark ? 0.20 : 0.11);
+        candidateChipText = readableText(accent, candidateChipBackground);
         candidatePrimaryText = readableText(accent, candidateHighlight);
         candidateRegularText = readableText(text, background);
-        candidatePressedPrimaryText = readableText(accent, function);
-        candidatePressedText = readableText(text, function);
+        candidatePressedPrimaryText = readableText(accent, candidatePressedBackground);
+        candidatePressedText = readableText(text, candidatePressedBackground);
+        keyTypeface = buildKeyTypeface(keyWeight);
+        actionTypeface = Typeface.create(keyTypeface, Typeface.BOLD);
     }
+
     public static KeyboardTheme from(Context c, boolean dark) {
         SharedPreferences p = SettingsRepository.preferences(c);
-        dark = resolveDark(c);
-        return forSkin(c, p.getString("theme", "system"), dark, p.getBoolean("high_contrast", false));
+        return forSkin(c, selectedSkin(p), resolveDark(c), p.getBoolean("high_contrast", false), null, true);
+    }
+
+    static String appearanceMode(SharedPreferences preferences) {
+        String legacy = preferences.contains("dark")
+                ? (preferences.getBoolean("dark", false) ? "dark" : "light") : "system";
+        return preferences.getString("appearance_mode", legacy);
     }
 
     static boolean resolveDark(Context c) {
-        SharedPreferences p = SettingsRepository.preferences(c);
-        String mode = p.getString("appearance_mode", p.contains("dark") ? (p.getBoolean("dark", false) ? "dark" : "light") : "system");
+        String mode = appearanceMode(SettingsRepository.preferences(c));
         return "dark".equals(mode) || "system".equals(mode)
                 && (c.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
     }
 
-    static KeyboardTheme forSkin(Context c, String id, boolean dark, boolean highContrast) {
+    static KeyboardTheme forSkinPreview(Context c, Skin skin, boolean dark, String styleOverride) {
+        return forSkin(c, skin, dark, false, styleOverride, false);
+    }
+
+    private static KeyboardTheme forSkin(Context c, Skin selected, boolean dark, boolean highContrast,
+                                         String styleOverride, boolean allowCustomBg) {
         SharedPreferences p = SettingsRepository.preferences(c);
-        int[] colors = dark ? skin(id).dark : skin(id).light;
+        int[] colors = resolveColors(c, selected, dark);
         if (highContrast) {
             colors = dark ? new int[]{0xff000000, 0xff202020, 0xff555555, 0xff8dbbff, 0xffffffff}
                     : new int[]{0xffffffff, 0xffffffff, 0xffdddddd, 0xff005fcc, 0xff000000};
         }
-        return new KeyboardTheme(colors[0], colors[1], colors[2], colors[3], colors[4],
-                SettingsRepository.integer(p, "key_radius", 12), SettingsRepository.integer(p, "key_font", 20),
-                SettingsRepository.integer(p, "key_gap", 2), dark);
+        String style = styleOverride != null ? styleOverride : keyStyle(p, selected);
+        int weight = SettingsRepository.integer(p, "key_weight", DEFAULT_KEY_WEIGHT);
+        boolean customBg = allowCustomBg && !highContrast && KeyboardBackgroundStore.isActive(c);
+        int bgDim = KeyboardBackgroundStore.dimPercent(p);
+        return new KeyboardTheme(selected.id, colors[0], colors[1], colors[2], colors[3], colors[4],
+                SettingsRepository.integer(p, "key_radius", DEFAULT_RADIUS),
+                SettingsRepository.integer(p, "key_font", 20),
+                SettingsRepository.integer(p, "key_gap", DEFAULT_GAP),
+                dark, style, weight, customBg, bgDim);
+    }
+
+    private static int[] resolveColors(Context c, Skin selected, boolean dark) {
+        if (SKIN_MATERIAL_YOU.equals(selected.id) && Build.VERSION.SDK_INT >= 31) {
+            try {
+                if (dark) {
+                    int n1_900 = c.getColor(android.R.color.system_neutral1_900);
+                    int n2_800 = c.getColor(android.R.color.system_neutral2_800);
+                    int n2_700 = c.getColor(android.R.color.system_neutral2_700);
+                    int a2_700 = c.getColor(android.R.color.system_accent2_700);
+                    int a1_200 = c.getColor(android.R.color.system_accent1_200);
+                    int n1_50 = c.getColor(android.R.color.system_neutral1_50);
+                    return new int[]{
+                            mix(n1_900, 0xff0d0f13, 0.25),
+                            n2_800,
+                            mix(n2_700, a2_700, 0.36),
+                            a1_200,
+                            n1_50
+                    };
+                } else {
+                    int n2_50 = c.getColor(android.R.color.system_neutral2_50);
+                    int n2_100 = c.getColor(android.R.color.system_neutral2_100);
+                    int n1_0 = c.getColor(android.R.color.system_neutral1_0);
+                    int a2_100 = c.getColor(android.R.color.system_accent2_100);
+                    int a1_600 = c.getColor(android.R.color.system_accent1_600);
+                    int n1_900 = c.getColor(android.R.color.system_neutral1_900);
+                    return new int[]{
+                            mix(n2_50, n2_100, 0.55),
+                            n1_0,
+                            mix(n2_100, a2_100, 0.50),
+                            a1_600,
+                            n1_900
+                    };
+                }
+            } catch (Resources.NotFoundException ignored) {
+                // Fall back to curated Material 3 tonal palette below.
+            }
+        }
+        return dark ? selected.dark : selected.light;
+    }
+
+    Typeface keyTypeface() {
+        return keyTypeface;
+    }
+
+    private static Typeface buildKeyTypeface(int weight) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            return Typeface.create(Typeface.SANS_SERIF, weight, false);
+        }
+        if (weight >= 600) return Typeface.create("sans-serif-medium", Typeface.BOLD);
+        if (weight <= 400) return Typeface.create("sans-serif", Typeface.NORMAL);
+        return Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    }
+
+    boolean isSculpted() { return STYLE_SCULPTED.equals(keyStyle); }
+    boolean isSoftFlat() { return STYLE_SOFT_FLAT.equals(keyStyle); }
+    boolean isBorderless() { return STYLE_BORDERLESS.equals(keyStyle); }
+
+    int keyForeground(boolean functionKey, boolean spaceKey) {
+        return spaceKey ? spaceText : functionKey ? functionText : keyText;
     }
 
     int emphasizedBackground() {
-        int amount = (int) (255 * (isDark ? 0.24f : 0.12f));
-        int red = ((key >> 16) & 255) * (255 - amount) / 255 + ((accent >> 16) & 255) * amount / 255;
-        int green = ((key >> 8) & 255) * (255 - amount) / 255 + ((accent >> 8) & 255) * amount / 255;
-        int blue = (key & 255) * (255 - amount) / 255 + (accent & 255) * amount / 255;
-        return 0xff000000 | (red << 16) | (green << 8) | blue;
+        return accent;
     }
 
     int candidateBackground(boolean first) { return first ? candidateHighlight : background; }
@@ -163,7 +332,11 @@ public final class KeyboardTheme {
         return mix(foreground, target, high);
     }
 
-    private static int mix(int base, int overlay, double amount) {
+    static int withAlpha(int color, int alpha) {
+        return ((alpha & 0xff) << 24) | (color & 0x00ffffff);
+    }
+
+    static int mix(int base, int overlay, double amount) {
         int red = (int) Math.round(((base >> 16) & 255) * (1 - amount) + ((overlay >> 16) & 255) * amount);
         int green = (int) Math.round(((base >> 8) & 255) * (1 - amount) + ((overlay >> 8) & 255) * amount);
         int blue = (int) Math.round((base & 255) * (1 - amount) + (overlay & 255) * amount);

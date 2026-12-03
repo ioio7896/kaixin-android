@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.List;
 
 /** Raw input spans stay internal; the UI only receives readable syllables. */
@@ -121,7 +122,45 @@ final class PinyinPathEditor {
         }
     }
 
-    private final List<Segment> locks = new ArrayList<>();
+    private static final class Lock {
+        int start, end;
+        String reading;
+        final String selectedReading;
+        final int selectedLength;
+        final boolean prefix;
+        final long order;
+
+        Lock(int start, int end, String reading, long order) {
+            this.start = start;
+            this.end = end;
+            this.reading = selectedReading = reading;
+            selectedLength = end - start;
+            prefix = !isCompleteReading(reading);
+            this.order = order;
+        }
+
+        // A prefix can grow with later keystrokes. Only its original span was selected.
+        boolean resizePrefix(String keys, boolean nine) {
+            String common = selectedReading;
+            if (keys.length() > selectedLength) {
+                List<String> options = enteredReadings(keys, nine, selectedReading);
+                if (options.isEmpty()) return false;
+                common = options.get(0);
+                for (String option : options) {
+                    int shared = 0;
+                    while (shared < common.length() && shared < option.length()
+                            && common.charAt(shared) == option.charAt(shared)) shared++;
+                    common = common.substring(0, shared);
+                }
+            }
+            reading = common;
+            end = start + keys.length();
+            return true;
+        }
+    }
+
+    private final List<Lock> locks = new ArrayList<>();
+    private boolean preferUnlockOnBackspace;
     private String snapshot = "";
     private boolean numeric;
     private int focus = -1;
@@ -129,47 +168,60 @@ final class PinyinPathEditor {
     long revision() { return revision; }
     void sync(String raw, boolean nine) {
         if (!raw.equals(snapshot) || nine != numeric) {
-            locks.clear(); focus = -1; snapshot = raw; numeric = nine; revision++;
+            locks.clear(); preferUnlockOnBackspace = false;
+            focus = -1; snapshot = raw; numeric = nine; revision++;
         }
     }
     void clear() {
         if (!locks.isEmpty() || !snapshot.isEmpty()) revision++;
-        locks.clear(); focus = -1; snapshot = "";
+        locks.clear(); preferUnlockOnBackspace = false; focus = -1; snapshot = "";
     }
-    void automatic() { if (!locks.isEmpty()) revision++; locks.clear(); focus = -1; }
-    void unlock(int start) { if (locks.removeIf(lock -> lock.start == start)) revision++; focus = start; }
+    void automatic() {
+        if (!locks.isEmpty()) revision++;
+        locks.clear(); preferUnlockOnBackspace = false; focus = -1;
+    }
+    void unlock(int start) {
+        if (locks.removeIf(lock -> lock.start == start)) revision++;
+        if (locks.isEmpty()) preferUnlockOnBackspace = false;
+        focus = start;
+    }
+    boolean unlockForBackspace(int cursor) {
+        if (locks.isEmpty()) return false;
+        if (preferUnlockOnBackspace) {
+            unlock(Collections.max(locks, Comparator.comparingLong(lock -> lock.order)).start);
+            return true;
+        }
+        for (Lock lock : locks) {
+            if (lock.start < cursor && cursor <= lock.start + lock.selectedLength) {
+                unlock(lock.start);
+                return true;
+            }
+        }
+        return false;
+    }
     boolean hasLocks() { return !locks.isEmpty(); }
     int focus() { return focus; }
     void focus(int start) { focus = start; }
     void replace(String raw, int start, int end, String inserted, boolean nine) {
         sync(raw, nine);
         int delta = inserted.length() - (end - start);
-        List<Segment> retained = new ArrayList<>();
-        for (Segment lock : locks) {
+        for (Iterator<Lock> it = locks.iterator(); it.hasNext();) {
+            Lock lock = it.next();
             if (lock.prefix && start == end && start == lock.end && !inserted.isEmpty()) {
                 String extended = raw.substring(lock.start, lock.end) + inserted;
-                List<String> options = enteredReadings(extended, nine, lock.reading);
-                if (!options.isEmpty()) {
-                    String common = options.get(0);
-                    for (String option : options) {
-                        int shared = 0;
-                        while (shared < common.length() && shared < option.length()
-                                && common.charAt(shared) == option.charAt(shared)) shared++;
-                        common = common.substring(0, shared);
-                    }
-                    retained.add(new Segment(lock.start, lock.end + inserted.length(), common,
-                            extended.length(), true, true));
-                    continue;
-                }
+                if (lock.resizePrefix(extended, nine)) continue;
             }
-            // A fully selected syllable is confirmed. An extendable prefix was
-            // handled above; other input belongs to the next syllable.
-            if (lock.end <= start) retained.add(lock);
-            else if (lock.start >= end)
-                retained.add(new Segment(lock.start + delta, lock.end + delta,
-                        lock.reading, lock.typedLetters, true, lock.prefix));
+            if (lock.end <= start) continue;
+            if (lock.start >= end) {
+                lock.start += delta;
+                lock.end += delta;
+                continue;
+            }
+            if (nine && lock.prefix && start >= lock.start + lock.selectedLength
+                    && lock.resizePrefix(raw.substring(lock.start, start), true)) continue;
+            it.remove();
         }
-        locks.clear(); locks.addAll(retained);
+        if (!inserted.isEmpty() || locks.isEmpty()) preferUnlockOnBackspace = false;
         snapshot = raw.substring(0, start) + inserted + raw.substring(end);
         focus = -1;
         revision++;
@@ -184,9 +236,9 @@ final class PinyinPathEditor {
                 && !(reading.startsWith("zh") || reading.startsWith("ch") || reading.startsWith("sh")
                     ? typed.equals(nine ? spelling.substring(0, 2) : reading.substring(0, 2)) : false)) return false;
         locks.removeIf(lock -> lock.start < end && lock.end > start);
-        locks.add(new Segment(start, end, reading, Math.min(typed.length(), reading.length()),
-                true, !isCompleteReading(reading)));
+        locks.add(new Lock(start, end, reading, revision));
         locks.sort(Comparator.comparingInt(segment -> segment.start));
+        preferUnlockOnBackspace = true;
         focus = start;
         revision++;
         return true;
@@ -195,7 +247,7 @@ final class PinyinPathEditor {
         sync(raw, nine);
         List<Part> parts = new ArrayList<>();
         int offset = 0;
-        for (Segment lock : locks) {
+        for (Lock lock : locks) {
             if (lock.start > offset) addRawPart(parts, raw, offset, lock.start);
             parts.add(new Part(lock.start, lock.end, lock.reading, true, lock.prefix)); offset = lock.end;
         }
