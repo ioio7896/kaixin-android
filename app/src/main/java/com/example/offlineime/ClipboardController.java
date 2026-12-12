@@ -15,6 +15,7 @@ final class ClipboardController implements AutoCloseable {
     private volatile boolean closed;
     private long generation;
     private boolean loading, loaded;
+    private final Runnable expire = this::retryLoad;
     ClipboardController(Context context, Runnable changed, Consumer<String> failed) {
         store = new ClipboardHistoryStore(context);
         this.changed = changed; this.failed = failed;
@@ -24,6 +25,29 @@ final class ClipboardController implements AutoCloseable {
         if (closed || loading || loaded) return;
         loading = true;
         submit(() -> { }, null);
+    }
+    void capture(String text,long stamp,boolean event,Runnable accepted) {
+        boolean[] added = {false};
+        submit(() -> {
+            for (int i=0;;i++) {
+                try { added[0]=store.capture(text,stamp,event); break; }
+                catch (RuntimeException error) {
+                    if (i==2) throw error;
+                    android.os.SystemClock.sleep(30L << i);
+                }
+            }
+        }, () -> { if (added[0]) accepted.run(); });
+    }
+    void edit(String text,String replacement,boolean move) {
+        submit(() -> store.edit(text,replacement,move),null);
+    }
+    void removeWithUndo(java.util.Collection<String> texts, Consumer<List<ClipboardHistoryStore.Entry>> done) {
+        java.util.HashSet<String> keys=new java.util.HashSet<>(texts);
+        List<ClipboardHistoryStore.Entry> removed=new ArrayList<>();
+        submit(() -> {
+            for (ClipboardHistoryStore.Entry e:store.snapshot()) if (keys.contains(e.text)) removed.add(e);
+            store.removeAll(keys);
+        },()->done.accept(removed));
     }
     void add(String text) { submit(() -> store.add(text), null); }
     void addIfAbsent(String text) { submit(() -> store.addIfAbsent(text), null); }
@@ -58,6 +82,9 @@ final class ClipboardController implements AutoCloseable {
                         if (closed || request != generation || epoch != PersonalDataIO.generation()) return;
                         snapshot = result; loaded = true; loading = false;
                     }
+                    PersonalDataIO.MAIN.removeCallbacks(expire);
+                    long delay=store.nextExpiration(result);
+                    if (delay>0) PersonalDataIO.MAIN.postDelayed(expire,delay);
                     if (completed != null) completed.run();
                     changed.run();
                 });
@@ -70,7 +97,8 @@ final class ClipboardController implements AutoCloseable {
         });
     }
     void releaseMemory() {
-        synchronized (this) { loaded = false; snapshot = Collections.emptyList(); }
+        PersonalDataIO.MAIN.removeCallbacks(expire);
+        synchronized (this) { generation++; loading=false; loaded = false; snapshot = Collections.emptyList(); }
         PersonalDataIO.EXECUTOR.execute(store::releaseMemory);
     }
     void retryLoad() {
@@ -78,11 +106,13 @@ final class ClipboardController implements AutoCloseable {
         ensureLoaded();
     }
     void resumeAfterGlobalClear() {
+        PersonalDataIO.MAIN.removeCallbacks(expire);
         synchronized (this) { generation++; loaded = false; loading = false; snapshot = Collections.emptyList(); }
         PersonalDataIO.EXECUTOR.execute(store::resumeAfterGlobalClear);
         changed.run();
     }
     @Override public void close() {
+        PersonalDataIO.MAIN.removeCallbacks(expire);
         synchronized (this) { closed = true; generation++; snapshot = Collections.emptyList(); }
         // No Future.get or disk work on the lifecycle callback; pending persistence finishes in order.
         PersonalDataIO.EXECUTOR.execute(() -> {

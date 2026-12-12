@@ -166,6 +166,7 @@ public final class CustomWordManagerActivity extends Activity {
         EditText category = input("分类：普通词、人名、地名、专业术语等", old == null ? "普通词" : old.category);
         reading.setPrivateImeOptions("offlineime-word-code"); alias.setPrivateImeOptions("offlineime-word-code");
         Switch pinned = new Switch(this); pinned.setText("固定匹配候选"); pinned.setChecked(old != null ? old.pinned : legacyPinned.contains(existing));
+        SettingsUi.styleCapsuleSwitch(pinned, this, palette);
         fields.addView(word); fields.addView(reading); fields.addView(alias); fields.addView(category); fields.addView(pinned);
         fields.addView(label("读音保留音节边界；保存不会自动固定。仅别名词可留空读音。", 12));
         ScrollView scroll = new ScrollView(this); scroll.addView(fields);
@@ -329,21 +330,17 @@ public final class CustomWordManagerActivity extends Activity {
         parent.addView(view, params);
     }
     private void styleActionButton(Button button) {
+        boolean dark = UiTokens.isDark(this);
         button.setAllCaps(false); button.setTextSize(14); button.setTextColor(palette.accent);
-        button.setGravity(Gravity.CENTER); button.setPadding(dp(4), 0, dp(4), 0);
+        button.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        button.setGravity(Gravity.CENTER); button.setPadding(dp(8), 0, dp(8), 0);
         button.setMinimumHeight(dp(UiTokens.MIN_TOUCH));
         button.setStateListAnimator(null); button.setElevation(0f);
         button.setBackgroundTintList(null);
-        android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, actionSurface(palette.accentSoft));
-        states.addState(new int[]{}, actionSurface(palette.surface));
-        button.setBackground(states);
-    }
-    private android.graphics.drawable.GradientDrawable actionSurface(int fill) {
-        android.graphics.drawable.GradientDrawable surface = new android.graphics.drawable.GradientDrawable();
-        surface.setColor(fill); surface.setCornerRadius(dp(UiTokens.RADIUS_CONTROL));
-        surface.setStroke(dp(1), palette.accentSoft);
-        return surface;
+        button.setBackground(SettingsUi.insetCapsule(this, palette.surface,
+                KeyboardTheme.withAlpha(palette.accent, dark ? 0x34 : 0x20),
+                KeyboardTheme.withAlpha(palette.accent, dark ? 0x48 : 0x2e),
+                1f, 2, 5));
     }
     private void postUi(Runnable action) { super.runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) action.run(); }); }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }

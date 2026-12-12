@@ -135,6 +135,8 @@ public final class PinyinDictionary {
     private final SharedPreferences settings;
     private final SharedPreferences.OnSharedPreferenceChangeListener settingsListener = (prefs, key) -> refreshCachedSettings();
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+    private final Object reloadLock = new Object();
+    private final Object persistLock = new Object();
     private long handle;
     private NativeRef nativeRef;
     private boolean closed;
@@ -145,11 +147,11 @@ public final class PinyinDictionary {
     private volatile boolean cachedBasicContext = true;
     private volatile boolean cachedDoubleInitials = true;
     private volatile boolean cachedPrivacyMode;
-    private long wordsRevision = Long.MIN_VALUE;
-    private long contextRevision = Long.MIN_VALUE;
-    private long customRevision = Long.MIN_VALUE;
-    private long savedWordsRevision;
-    private long savedContextRevision;
+    private volatile long wordsRevision = Long.MIN_VALUE;
+    private volatile long contextRevision = Long.MIN_VALUE;
+    private volatile long customRevision = Long.MIN_VALUE;
+    private volatile long savedWordsRevision;
+    private volatile long savedContextRevision;
 
     public PinyinDictionary(AssetManager assets, Context context) {
         this.assets = assets;
@@ -293,7 +295,7 @@ public final class PinyinDictionary {
         }
     }
 
-    static String[] convertHanBatchNative(String[] words) {
+    static String[] convertHanBatchNative(String[] words, boolean traditional) {
         NativeRef active = activeNative;
         if (active == null) return null;
         active.lock.readLock().lock();
@@ -301,7 +303,7 @@ public final class PinyinDictionary {
             QueryWork.check();
             long nativeHandle = active.handle;
             if (nativeHandle == 0) return null;
-            return NativeEngine.convertHanBatch(nativeHandle, words, QueryWork.cancelGen());
+            return NativeEngine.convertHanBatch(nativeHandle, words, traditional, QueryWork.cancelGen());
         } catch (LinkageError ignored) {
             return null;
         } finally {
@@ -396,8 +398,9 @@ public final class PinyinDictionary {
     }
 
     private static List<Entry> entries(ByteBuffer buffer, String raw) {
-        ArrayList<Entry> result = new ArrayList<>();
+        ArrayList<Entry> result = new ArrayList<>(Math.min(256, buffer.remaining() / 36));
         while (buffer.hasRemaining()) {
+            if ((result.size() & 31) == 0) QueryWork.check();
             int consumed = buffer.getInt();
             int tier = buffer.getInt();
             int score = buffer.getInt();
@@ -509,10 +512,10 @@ public final class PinyinDictionary {
     // ------------------------------------------------------------- learning
 
     /** Learns a confirmed word in memory; {@link #persistLearnedWords()} saves it. */
-    boolean learn(String reading, String word, boolean english) {
+    int learn(String reading, String word, boolean english) {
         lock.readLock().lock();
         try {
-            if (handle == 0 || !userReady || word == null || word.isEmpty()) return false;
+            if (handle == 0 || !userReady || word == null || word.isEmpty()) return 0;
             return NativeEngine.learn(handle, reading == null ? "" : reading, word, english);
         } finally { lock.readLock().unlock(); }
     }
@@ -532,7 +535,7 @@ public final class PinyinDictionary {
         try {
             if (handle == 0 || !userReady || word == null || word.trim().isEmpty()) return;
             String value = english ? word.trim().toLowerCase(Locale.ROOT) : word.trim();
-            if (NativeEngine.learn(handle, code == null ? "" : code, value, english))
+            if (NativeEngine.learn(handle, code == null ? "" : code, value, english) != 0)
                 NativeEngine.setPinned(handle, value, true);
         } finally { lock.readLock().unlock(); }
         persistLearnedWords();
@@ -555,7 +558,7 @@ public final class PinyinDictionary {
             if (handle == 0 || !userReady) return;
             if ("pin".equals(action)) {
                 String reading = wordPronunciation(word);
-                if (NativeEngine.learn(handle, reading.isEmpty() ? input : reading, word, false))
+                if (NativeEngine.learn(handle, reading.isEmpty() ? input : reading, word, false) != 0)
                     NativeEngine.setPinned(handle, word, true);
             } else if ("delete".equals(action)) {
                 NativeEngine.forget(handle, word);
@@ -567,29 +570,42 @@ public final class PinyinDictionary {
     }
 
     /** Re-reads personal stores whose revision changed elsewhere (settings, word manager). */
-    synchronized void reloadManagedWords() {
+    void reloadManagedWords() {
         if (context == null || settings == null) return;
-        long words = settings.getLong("user_words_revision", 0);
-        long contextData = settings.getLong("context_revision", 0);
-        long custom = CustomWordStore.revision(context);
-        lock.readLock().lock();
-        try {
-            if (handle == 0) return;
-            if (words != wordsRevision || contextData != contextRevision) {
-                byte[] wordBytes = words != wordsRevision ? readStoreBytes(WORDS_PREFS, WORDS_KEY) : null;
-                byte[] contextBytes = contextData != contextRevision ? readStoreBytes(CONTEXT_PREFS, CONTEXT_KEY) : null;
-                long[] revisions = NativeEngine.importUserBinary(handle, wordBytes, contextBytes);
-                if (revisions == null || revisions.length != 2) return;
-                if (wordBytes != null) savedWordsRevision = revisions[0];
-                if (contextBytes != null) savedContextRevision = revisions[1];
-                wordsRevision = words; contextRevision = contextData;
+        // Lock-free fast path so high-priority candidate queries never block on background fsyncs.
+        if (userReady
+                && settings.getLong("user_words_revision", 0) == wordsRevision
+                && settings.getLong("context_revision", 0) == contextRevision
+                && CustomWordStore.revision(context) == customRevision) {
+            return;
+        }
+        synchronized (reloadLock) {
+            long words = settings.getLong("user_words_revision", 0);
+            long contextData = settings.getLong("context_revision", 0);
+            long custom = CustomWordStore.revision(context);
+            if (userReady && words == wordsRevision && contextData == contextRevision && custom == customRevision) {
+                return;
             }
-            if (custom != customRevision) {
-                NativeEngine.setCustomWords(handle, customRows());
-                customRevision = custom;
-            }
-            userReady = true;
-        } finally { lock.readLock().unlock(); }
+            lock.readLock().lock();
+            try {
+                if (handle == 0) return;
+                if (words != wordsRevision || contextData != contextRevision) {
+                    byte[] wordBytes = words != wordsRevision ? readStoreBytes(WORDS_PREFS, WORDS_KEY) : null;
+                    byte[] contextBytes = contextData != contextRevision ? readStoreBytes(CONTEXT_PREFS, CONTEXT_KEY) : null;
+                    long[] revisions = NativeEngine.importUserBinary(handle, wordBytes, contextBytes);
+                    if (revisions == null || revisions.length != 2) return;
+                    if (wordBytes != null) savedWordsRevision = revisions[0];
+                    if (contextBytes != null) savedContextRevision = revisions[1];
+                    wordsRevision = words;
+                    contextRevision = contextData;
+                }
+                if (custom != customRevision) {
+                    NativeEngine.setCustomWords(handle, customRows());
+                    customRevision = custom;
+                }
+                userReady = true;
+            } finally { lock.readLock().unlock(); }
+        }
     }
 
     private byte[] readStoreBytes(String prefs, String key) {
@@ -617,51 +633,66 @@ public final class PinyinDictionary {
     }
 
     /** Saves learned words and context when they changed; call on the personal-data IO thread. */
-    synchronized void persistLearnedWords() {
+    void persistLearnedWords() {
         if (context == null || settings == null || cachedPrivacyMode) return;
-        // Another screen rewrote a store: adopt its data instead of overwriting it.
-        if (settings.getLong("user_words_revision", 0) != wordsRevision
-                || settings.getLong("context_revision", 0) != contextRevision) {
-            reloadManagedWords();
+        synchronized (persistLock) {
+            // Another screen rewrote a store: adopt its data instead of overwriting it.
             if (settings.getLong("user_words_revision", 0) != wordsRevision
-                    || settings.getLong("context_revision", 0) != contextRevision) return;
+                    || settings.getLong("context_revision", 0) != contextRevision) {
+                reloadManagedWords();
+                if (settings.getLong("user_words_revision", 0) != wordsRevision
+                        || settings.getLong("context_revision", 0) != contextRevision) return;
+            }
+            long expectedWordsRevision = wordsRevision;
+            long expectedContextRevision = contextRevision;
+            long currentSavedWords = savedWordsRevision;
+            long currentSavedContext = savedContextRevision;
+            byte[] snapshot;
+            lock.readLock().lock();
+            try {
+                if (handle == 0 || !userReady) return;
+                snapshot = NativeEngine.snapshotUserBinary(handle, currentSavedWords, currentSavedContext);
+            } finally { lock.readLock().unlock(); }
+            if (snapshot == null || snapshot.length < 24) return;
+            ByteBuffer buffer = ByteBuffer.wrap(snapshot).order(ByteOrder.LITTLE_ENDIAN);
+            long wordVersion = buffer.getLong();
+            long contextVersion = buffer.getLong();
+            int wordsLen = buffer.getInt();
+            byte[] wordsBytes = null;
+            if (wordsLen > 0) {
+                wordsBytes = new byte[wordsLen];
+                buffer.get(wordsBytes);
+            }
+            int contextLen = buffer.getInt();
+            byte[] contextBytes = null;
+            if (contextLen > 0) {
+                contextBytes = new byte[contextLen];
+                buffer.get(contextBytes);
+            }
+            synchronized (PinyinDictionary.class) {
+                // Settings can rewrite either store while the native snapshot is being prepared.
+                if (wordVersion != currentSavedWords
+                        && settings.getLong("user_words_revision", 0) == expectedWordsRevision
+                        && SecureLocalStore.writeSnapshot(context, WORDS_PREFS, WORDS_KEY,
+                                wordsBytes == null ? new byte[0] : wordsBytes)) {
+                    savedWordsRevision = wordVersion;
+                }
+                if (contextVersion != currentSavedContext
+                        && settings.getLong("context_revision", 0) == expectedContextRevision
+                        && SecureLocalStore.writeSnapshot(context, CONTEXT_PREFS, CONTEXT_KEY,
+                                contextBytes == null ? new byte[0] : contextBytes)) {
+                    savedContextRevision = contextVersion;
+                }
+            }
         }
-        byte[] snapshot;
-        lock.readLock().lock();
-        try {
-            if (handle == 0 || !userReady) return;
-            snapshot = NativeEngine.snapshotUserBinary(handle, savedWordsRevision, savedContextRevision);
-        } finally { lock.readLock().unlock(); }
-        if (snapshot == null || snapshot.length < 24) return;
-        ByteBuffer buffer = ByteBuffer.wrap(snapshot).order(ByteOrder.LITTLE_ENDIAN);
-        long wordVersion = buffer.getLong();
-        long contextVersion = buffer.getLong();
-        int wordsLen = buffer.getInt();
-        byte[] wordsBytes = null;
-        if (wordsLen > 0) {
-            wordsBytes = new byte[wordsLen];
-            buffer.get(wordsBytes);
-        }
-        int contextLen = buffer.getInt();
-        byte[] contextBytes = null;
-        if (contextLen > 0) {
-            contextBytes = new byte[contextLen];
-            buffer.get(contextBytes);
-        }
-        synchronized (PinyinDictionary.class) {
-            // Settings can rewrite the word store while the native snapshot is being prepared.
-            if (wordVersion != savedWordsRevision && settings.getLong("user_words_revision", 0) == wordsRevision
-                    && SecureLocalStore.writeBytes(context, WORDS_PREFS, WORDS_KEY, wordsBytes == null ? new byte[0] : wordsBytes))
-                savedWordsRevision = wordVersion;
-        }
-        if (contextVersion != savedContextRevision
-                && SecureLocalStore.writeBytes(context, CONTEXT_PREFS, CONTEXT_KEY, contextBytes == null ? new byte[0] : contextBytes))
-            savedContextRevision = contextVersion;
     }
 
     /** Called after settings cleared the stores; drops in-memory personal data. */
-    synchronized void discardClearedUserData() {
-        wordsRevision = contextRevision = customRevision = Long.MIN_VALUE;
+    void discardClearedUserData() {
+        synchronized (reloadLock) {
+            wordsRevision = contextRevision = customRevision = Long.MIN_VALUE;
+            userReady = false;
+        }
         reloadManagedWords();
     }
 
@@ -697,6 +728,7 @@ public final class PinyinDictionary {
     static List<String[]> managedWords(Context context) {
         List<String[]> out = new ArrayList<>();
         for (String[] row : storedRows(context)) {
+            if ((parse(row[5]) & 4) != 0) continue; // Unconfirmed, keep only in storage.
             boolean pinned = (parse(row[5]) & 1) != 0;
             out.add(new String[]{row[1], row[2].replace(' ', '\''), pinned ? "固定" : "学习"});
         }
@@ -719,6 +751,14 @@ public final class PinyinDictionary {
     static synchronized boolean clearStoredUserWords(Context context) {
         if (!SecureLocalStore.clear(context, WORDS_PREFS, WORDS_KEY)) return false;
         bumpRevision(context);
+        return true;
+    }
+
+    static synchronized boolean clearStoredContext(Context context) {
+        if (!SecureLocalStore.clear(context, CONTEXT_PREFS, CONTEXT_KEY)) return false;
+        SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        long revision = Math.max(System.currentTimeMillis(), prefs.getLong("context_revision", 0) + 1);
+        prefs.edit().putLong("context_revision", revision).apply();
         return true;
     }
 }

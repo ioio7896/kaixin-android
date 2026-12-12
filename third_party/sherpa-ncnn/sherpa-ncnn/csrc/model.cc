@@ -21,8 +21,10 @@
 
 #include <sstream>
 
+#ifndef SHERPA_NCNN_ZIPFORMER_ONLY
 #include "sherpa-ncnn/csrc/conv-emformer-model.h"
 #include "sherpa-ncnn/csrc/lstm-model.h"
+#endif
 #include "sherpa-ncnn/csrc/meta-data.h"
 #include "sherpa-ncnn/csrc/poolingmodulenoproj.h"
 #include "sherpa-ncnn/csrc/simpleupsample.h"
@@ -49,6 +51,7 @@ std::string ModelConfig::ToString() const {
   return os.str();
 }
 
+#ifndef SHERPA_NCNN_ZIPFORMER_ONLY
 static bool IsLstmModel(const ncnn::Net &net) {
   for (const auto *layer : net.layers()) {
     if (layer->type == "SherpaMetaData" && layer->name == "sherpa_meta_data1") {
@@ -84,6 +87,7 @@ static bool IsConvEmformerModel(const ncnn::Net &net) {
 
   return false;
 }
+#endif
 
 static bool IsZipformerModel(const ncnn::Net &net) {
   // Note: We may need to add more constraints if number of models gets larger.
@@ -206,6 +210,7 @@ std::unique_ptr<Model> Model::Create(const ModelConfig &config) {
     throw std::runtime_error("sherpa-ncnn model unavailable");
   }
 
+#ifndef SHERPA_NCNN_ZIPFORMER_ONLY
   if (IsLstmModel(net)) {
     return std::make_unique<LstmModel>(config);
   }
@@ -213,6 +218,7 @@ std::unique_ptr<Model> Model::Create(const ModelConfig &config) {
   if (IsConvEmformerModel(net)) {
     return std::make_unique<ConvEmformerModel>(config);
   }
+#endif
 
   if (IsZipformerModel(net)) {
     return std::make_unique<ZipformerModel>(config);
@@ -244,6 +250,7 @@ std::unique_ptr<Model> Model::Create(AAssetManager *mgr,
     throw std::runtime_error("sherpa-ncnn model unavailable");
   }
 
+#ifndef SHERPA_NCNN_ZIPFORMER_ONLY
   if (IsLstmModel(net)) {
     return std::make_unique<LstmModel>(mgr, config);
   }
@@ -251,6 +258,7 @@ std::unique_ptr<Model> Model::Create(AAssetManager *mgr,
   if (IsConvEmformerModel(net)) {
     return std::make_unique<ConvEmformerModel>(mgr, config);
   }
+#endif
 
   if (IsZipformerModel(net)) {
     return std::make_unique<ZipformerModel>(mgr, config);

@@ -1,7 +1,6 @@
 package com.example.offlineime;
 
 import android.content.Context;
-import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -10,339 +9,302 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.Cursor;
+import android.content.SharedPreferences;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Encrypted clipboard history with pinned items kept separately from recent items. */
+/** Accessed exclusively on PersonalDataIO. Only changed rows are encrypted again. */
 final class ClipboardHistoryStore {
-    private static final String TAG = "OfflineImeClipboard";
     private static final String PREFS = "clipboard_history";
     private static final String KEY_ALIAS = "offline_ime_clipboard";
-    private static final int DEFAULT_RECENT_LIMIT = 10;
-    private static final int DEFAULT_MAX_AGE_DAYS = 7;
-    static final int MAX_TEXT_CHARS = 8192;
-    private static final int MAX_TEXT_BYTES = 16 * 1024;
-    private static final int MAX_TOTAL_BYTES = 256 * 1024;
-    private static final int MAX_PINNED = 30;
+    private static final String ROW_KEY = "offline_ime_clipboard_rows";
+    private static final String DB = "clipboard.db";
+    private static final int DEFAULT_RECENT_LIMIT = 50, DEFAULT_MAX_AGE_DAYS = 7;
+    static final int MAX_TEXT_CHARS = 32768;
+    private static final int MAX_TEXT_BYTES = 96 * 1024, MAX_TOTAL_BYTES = 5 * 1024 * 1024, MAX_PINNED = 100;
     private static volatile ClipboardHistoryStore active;
     private final Context context;
-    private List<Item> cachedItems;
-    private final ScheduledExecutorService writer = PersonalDataIO.EXECUTOR;
-    private ScheduledFuture<?> pendingWrite;
-    private boolean dirty;
-    private boolean legacyCleanupPending;
-    private long writeRevision;
+    private final SharedPreferences settings;
+    private SQLiteDatabase db;
+    private List<Entry> cache;
+    private final java.util.HashMap<String,Entry> byText=new java.util.HashMap<>();
+    private void publish(List<Entry> rows) {
+        cache=rows;
+        byText.clear();
+        if (rows!=null) for (Entry e:rows) byText.put(e.text,e);
+    }
+    static void clearFromSettings(Context context) {
+        ClipboardHistoryStore store=active;
+        boolean owned=store==null;
+        if (owned) store=new ClipboardHistoryStore(context);
+        try { store.clear(); }
+        finally { if (owned) store.close(); }
+    }
     private boolean suspended;
-    synchronized void releaseMemory() {
-        if (!dirty) cachedItems = null;
-    }
-    static void flushBeforeGlobalClear() {
-        ClipboardHistoryStore store = active;
-        if (store != null) {
-            synchronized (store) {
-                store.suspended = true;
-                // Explicit deletion supersedes pending writes. This runs on the same IO lane.
-                if (store.pendingWrite != null) store.pendingWrite.cancel(false);
-                store.pendingWrite = null;
-                store.dirty = false;
-                store.legacyCleanupPending = false;
-                store.writeRevision++;
-                store.cachedItems = null;
-            }
-        }
-    }
-    synchronized void resumeAfterGlobalClear() {
-        cachedItems = null;
-        suspended = false;
-    }
-    synchronized void close() {
-        flushPendingWrites();
-        if (active == this) active = null;
-    }
-    private static ArrayList<Item> copyItems(List<Item> values) {
-        ArrayList<Item> result = new ArrayList<>();
-        for (Item item : values) result.add(new Item(item.text, item.timestamp, item.pinned));
-        return result;
-    }
+    private long checkpoint;
+    private String fallback = "";
 
     static final class Entry {
-        final String text;
-        final long timestamp;
+        final String text, key;
+        final long timestamp, rank;
         final boolean pinned;
-
-        Entry(String text, long timestamp, boolean pinned) {
-            this.text = text;
-            this.timestamp = timestamp;
-            this.pinned = pinned;
+        final int bytes;
+        private Boolean protectedText;
+        private String category;
+        boolean sensitive(boolean phone) {
+            if (protectedText==null) protectedText=ClipboardRules.sensitive(text,false);
+            return protectedText || phone && ClipboardRules.hasPhone(text);
         }
-    }
-
-    private static final class Item {
-        final String text;
-        long timestamp;
-        boolean pinned;
-
-        Item(String text, long timestamp, boolean pinned) {
+        String category() {
+            if (category==null) category=ClipboardRules.category(text);
+            return category;
+        }
+        Entry(String text, long time, boolean pinned) { this(text, time, pinned, time); }
+        Entry(String text, long time, boolean pinned, long rank) {
+            this(text,time,pinned,rank,java.util.UUID.randomUUID().toString());
+        }
+        Entry(String text,long time,boolean pinned,long rank,String rowKey) {
             this.text = text;
-            this.timestamp = timestamp;
+            this.timestamp = time;
             this.pinned = pinned;
+            this.rank = rank;
+            bytes = text == null ? 0 : text.getBytes(UTF_8).length;
+            key = rowKey;
         }
     }
 
     ClipboardHistoryStore(Context context) {
         this.context = context.getApplicationContext();
+        settings = context.getSharedPreferences("settings", 0);
         active = this;
     }
 
-    private void migratePlaintextHistory() {
-        android.content.SharedPreferences preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        if (!legacyCleanupPending && !preferences.contains("item_0")) return;
-        SecureLocalStore.ReadResult encrypted = SecureLocalStore.readResult(context, PREFS, KEY_ALIAS);
-        if (!encrypted.succeeded()) {
-            throw new IllegalStateException("剪贴板历史读取失败，原数据已保留；请重新打开页面重试");
+    void releaseMemory() { publish(null); }
+    void close() {
+        if (db != null) db.close();
+        db = null;
+        publish(null);
+        if (active == this) active = null;
+    }
+    static void flushBeforeGlobalClear() {
+        ClipboardHistoryStore store = active;
+        if (store != null) {
+            store.suspended = true;
+            store.close();
+            active = store;
         }
-        if (encrypted.status == SecureLocalStore.ReadStatus.EMPTY) {
-            ArrayList<Item> old = new ArrayList<>();
-            long now = System.currentTimeMillis();
-            for (int i = 0; i < recentLimit(); i++) {
-                String text = preferences.getString("item_" + i, null);
-                if (text != null) old.add(new Item(text, preferences.getLong("time_" + i, now),
-                        preferences.getBoolean("fixed_" + text.hashCode(), false)));
+    }
+    static boolean deleteDatabase(Context context) {
+        boolean removed = !context.getDatabasePath(DB).exists() || context.deleteDatabase(DB);
+        return removed && SecureLocalStore.clear(context, "clipboard_rows", ROW_KEY);
+    }
+    void resumeAfterGlobalClear() { publish(null); suspended = false; }
+
+    private byte[] seal(String key, String text) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, SecureLocalStore.getOrCreateKey(ROW_KEY));
+        cipher.updateAAD(key.getBytes(UTF_8));
+        byte[] iv = cipher.getIV(), bytes = cipher.doFinal(text.getBytes(UTF_8));
+        return java.nio.ByteBuffer.allocate(iv.length + bytes.length).put(iv).put(bytes).array();
+    }
+    private String open(String key, byte[] data) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, SecureLocalStore.existingKey(ROW_KEY), new GCMParameterSpec(128, data, 0, 12));
+        cipher.updateAAD(key.getBytes(UTF_8));
+        return new String(cipher.doFinal(data, 12, data.length - 12), UTF_8);
+    }
+
+    private List<Entry> load() {
+        if (suspended) throw new IllegalStateException();
+        if (cache != null) return cache;
+        if (db == null) db = context.openOrCreateDatabase(DB, 0, null);
+        db.execSQL("CREATE TABLE IF NOT EXISTS clips(k TEXT PRIMARY KEY, body BLOB, t INTEGER, pin INTEGER, r INTEGER)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS state(k INTEGER PRIMARY KEY, stamp INTEGER, fallback BLOB, cleaned INTEGER DEFAULT 0)");
+        ArrayList<Entry> rows = new ArrayList<>();
+        boolean migrated, cleaned;
+        try (Cursor state = db.rawQuery("SELECT stamp,fallback,cleaned FROM state", null);
+             Cursor cursor = db.rawQuery("SELECT k,body,t,pin,r FROM clips", null)) {
+            migrated = state.moveToFirst();
+            cleaned = migrated && state.getInt(2) != 0;
+            checkpoint = migrated ? state.getLong(0) : context.getSharedPreferences("clipboard_capture_state",0).getLong("last_timestamp",0);
+            fallback = migrated && !state.isNull(1) ? open("fallback",state.getBlob(1)) : "";
+            while (cursor.moveToNext()) {
+                String k = cursor.getString(0);
+                rows.add(new Entry(open(k, cursor.getBlob(1)), cursor.getLong(2), cursor.getInt(3)!=0, cursor.getLong(4), k));
             }
-            writeItems(old);
-            flushPendingWrites();
-        } else {
-            // A previous process may have stopped after encryption but before
-            // cleanup. Verify that copy before discarding the legacy records.
-            decodeItems(encrypted.value);
+        } catch (Exception e) { throw new IllegalStateException(e); }
+        if (!migrated) {
+            SecureLocalStore.ReadResult old = SecureLocalStore.readResult(context,PREFS,KEY_ALIAS);
+            if (!old.succeeded()) throw new IllegalStateException();
+            try {
+                if (!old.value.isEmpty()) {
+                    JSONArray data = new JSONArray(old.value);
+                    for (int i=0;i<data.length();i++) {
+                        JSONObject item=data.getJSONObject(i);
+                        rows.add(new Entry(item.getString("text"),item.getLong("time"),item.optBoolean("pinned")));
+                    }
+                } else {
+                    SharedPreferences prefs = context.getSharedPreferences(PREFS,0);
+                    for (int i=0;i<500;i++) {
+                        String t=prefs.getString("item_"+i,null);
+                        if (canStore(t)) rows.add(new Entry(t,prefs.getLong("time_"+i,System.currentTimeMillis()),prefs.getBoolean("fixed_"+t.hashCode(),false)));
+                    }
+                }
+            } catch (Exception e) { throw new IllegalStateException(e); }
+            persist(normalize(rows),checkpoint,"");
+        } else publish(rows);
+        if (!cleaned) {
+            if (!SecureLocalStore.clear(context,PREFS,KEY_ALIAS)) { publish(null); throw new IllegalStateException(); }
+            db.execSQL("UPDATE state SET cleaned=1");
         }
-        android.content.SharedPreferences.Editor cleanup = preferences.edit();
-        for (String key : preferences.getAll().keySet())
-            if (key.startsWith("item_") || key.startsWith("time_") || key.startsWith("fixed_")) cleanup.remove(key);
-        // Migration already runs on PersonalDataIO. Report cleanup failure rather
-        // than silently leaving a plaintext copy after the encrypted write.
-        legacyCleanupPending = !cleanup.commit();
-        if (legacyCleanupPending)
-            throw new IllegalStateException("剪贴板已加密保存，但旧记录清理失败，请重试");
+        return cache;
     }
 
-    synchronized void add(String text) {
-        if (suspended || !canStore(text)) return;
-        List<Item> items = readItems();
-        Item existing = find(items, text);
-        if (existing != null) items.remove(existing);
-        items.add(new Item(text, System.currentTimeMillis(), existing != null && existing.pinned));
-        writeItems(items);
+    private void persist(List<Entry> next, long stamp, String token) {
+        if (suspended) throw new IllegalStateException();
+        java.util.HashSet<Entry> kept = new java.util.HashSet<>(next);
+        java.util.HashSet<Entry> prior = new java.util.HashSet<>();
+        if (cache != null) prior.addAll(cache);
+        db.beginTransaction();
+        try {
+            for (Entry old : prior) if (!kept.contains(old)) db.delete("clips","k=?",new String[]{old.key});
+            for (Entry e : next) if (!prior.contains(e))
+                db.execSQL("INSERT INTO clips VALUES(?,?,?,?,?)",new Object[]{e.key,seal(e.key,e.text),e.timestamp,e.pinned?1:0,e.rank});
+            db.execSQL("INSERT OR IGNORE INTO state(k) VALUES(1)");
+            db.execSQL("UPDATE state SET stamp=?,fallback=?",new Object[]{stamp,token.isEmpty()?null:seal("fallback",token)});
+            db.setTransactionSuccessful();
+        } catch (Exception error) { throw new IllegalStateException(error); }
+        finally { db.endTransaction(); }
+        checkpoint=stamp;
+        fallback=token;
+        publish(next);
     }
 
-    synchronized void addIfAbsent(String text) {
-        if (suspended || !canStore(text)) return;
-        List<Item> items = readItems();
-        if (find(items, text) != null) return;
-        items.add(new Item(text, System.currentTimeMillis(), false));
-        writeItems(items);
+    private List<Entry> normalize(List<Entry> rows) {
+        return applyPolicy(rows,recentLimit(),maxAgeDays(),System.currentTimeMillis());
     }
+    private void save(List<Entry> rows) { persist(normalize(rows),checkpoint,fallback); }
+    List<Entry> listEntries() {
+        List<Entry> original=load(), valid=normalize(original);
+        if (original.size()!=valid.size()) save(valid);
+        else cache=valid;
+        return valid;
+    }
+    List<Entry> snapshot() { return listEntries(); }
+    private Entry find(String text) {
+        load();
+        return byText.get(text);
+    }
+    boolean capture(String text,long stamp,boolean event) {
+        List<Entry> rows=new ArrayList<>(load());
+        String token=stamp==0?id(text):"";
+        if (stamp>0 ? stamp<=checkpoint : token.equals(fallback) && !event) return false;
+        Entry old=find(text);
+        if (old==null || settings.getBoolean("clipboard_promote",true)) {
+            rows.remove(old);
+            long time=stamp>0?stamp:System.currentTimeMillis();
+            rows.add(new Entry(text,time,old!=null && old.pinned,old!=null && old.pinned?old.rank:time));
+        }
+        List<Entry> next=normalize(rows);
+        persist(next,Math.max(checkpoint,stamp),token);
+        return find(text)!=null;
+    }
+    void add(String text) { if (canStore(text)) capture(text,0,true); }
+    void addIfAbsent(String text) { if (find(text)==null) add(text); }
+    void restore(List<Entry> entries) {
+        List<Entry> rows=new ArrayList<>(load());
+        for (Entry e:entries) if (find(e.text)==null) rows.add(e);
+        save(rows);
+    }
+    void togglePinned(String text) {
+        Entry e=find(text);
+        if (e==null) return;
+        List<Entry> rows=new ArrayList<>(load());
+        if (!e.pinned && rows.stream().filter(x->x.pinned).count()>=MAX_PINNED) throw new IllegalStateException();
+        rows.remove(e);
+        rows.add(new Entry(text,e.timestamp,!e.pinned,System.currentTimeMillis()));
+        save(rows);
+    }
+    void edit(String text,String replacement,boolean move) {
+        Entry e=find(text);
+        if (e==null || !canStore(replacement) || (!text.equals(replacement) && find(replacement)!=null)) throw new IllegalArgumentException();
+        List<Entry> rows=new ArrayList<>(load());
+        rows.remove(e);
+        rows.add(new Entry(replacement,e.timestamp,e.pinned,move?System.currentTimeMillis():e.rank));
+        List<Entry> valid=normalize(rows);
+        if (valid.stream().noneMatch(item->item.text.equals(replacement))) throw new IllegalStateException();
+        persist(valid,checkpoint,fallback);
+    }
+    void remove(String text) { removeAll(Collections.singleton(text)); }
+    void removeAll(java.util.Collection<String> texts) {
+        List<Entry> rows=new ArrayList<>(load());
+        rows.removeIf(e->texts.contains(e.text));
+        save(rows);
+    }
+    void clear() { load(); save(Collections.emptyList()); }
 
     static boolean canStore(String text) {
         return text != null && !text.trim().isEmpty() && text.length() <= MAX_TEXT_CHARS
                 && text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= MAX_TEXT_BYTES;
     }
 
-    synchronized List<Entry> listEntries() {
-        List<Item> items = readItems();
-        ArrayList<Item> valid = normalize(items);
-        if (valid.size() != items.size()) writeItems(valid);
-        ArrayList<Entry> result = new ArrayList<>();
-        for (Item item : valid) result.add(new Entry(item.text, item.timestamp, item.pinned));
-        return result;
-    }
-
-    synchronized List<Entry> snapshot() {
-        return listEntries();
-    }
-
-    synchronized void restore(List<Entry> entries) {
-        if (entries == null || entries.isEmpty()) return;
-        LinkedHashMap<String, Item> combined = new LinkedHashMap<>();
-        for (Item item : readItems()) combined.put(id(item.text), item);
-        for (Entry entry : entries) {
-            if (entry == null || entry.text == null) continue;
-            String key = id(entry.text);
-            Item current = combined.get(key);
-            if (current == null) combined.put(key, new Item(entry.text, entry.timestamp, entry.pinned));
-            else {
-                current.timestamp = Math.max(current.timestamp, entry.timestamp);
-                current.pinned |= entry.pinned;
-            }
-        }
-        writeItems(new ArrayList<>(combined.values()));
-    }
-
-    synchronized void togglePinned(String text) {
-        List<Item> items = readItems();
-        Item item = find(items, text);
-        if (item != null) {
-            item.pinned = !item.pinned;
-            writeItems(items);
-        }
-    }
-
-    synchronized void remove(String text) {
-        List<Item> items = readItems();
-        items.removeIf(item -> item.text.equals(text));
-        writeItems(items);
-    }
-
-    synchronized void removeAll(java.util.Collection<String> texts) {
-        if (texts == null || texts.isEmpty()) return;
-        List<Item> items = readItems();
-        items.removeIf(item -> texts.contains(item.text));
-        writeItems(items);
-    }
-
-    synchronized void clear() {
-        writeItems(Collections.emptyList());
-        flushPendingWrites();
-    }
-
-    private List<Item> readItems() {
-        // Legacy migration is needed only when clipboard history is used.
-        migratePlaintextHistory();
-        if (cachedItems != null) return copyItems(cachedItems);
-        String raw = SecureLocalStore.read(context, PREFS, KEY_ALIAS);
-        if (raw.isEmpty()) {
-            SecureLocalStore.markReadable(PREFS);
-            cachedItems = new ArrayList<>(); return new ArrayList<>();
-        }
-        ArrayList<Item> result = decodeItems(raw);
-        SecureLocalStore.markReadable(PREFS);
-        cachedItems = copyItems(result);
-        return result;
-    }
-
-    private ArrayList<Item> decodeItems(String raw) {
-        ArrayList<Item> result = new ArrayList<>();
-        try {
-            JSONArray array = new JSONArray(raw);
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject value = array.getJSONObject(i);
-                result.add(new Item(value.getString("text"), value.getLong("time"), value.optBoolean("pinned")));
-            }
-        } catch (Exception error) {
-            SecureLocalStore.markUnreadable(PREFS);
-            Log.e(TAG, "history parse failed: " + error.getClass().getSimpleName());
-            throw new IllegalStateException("剪贴板历史读取失败，原数据已保留；请重新打开页面重试");
-        }
-        return result;
-    }
-
-    private ArrayList<Item> normalize(List<Item> items) {
-        ArrayList<Entry> input = new ArrayList<>(items.size());
-        for (Item item : items) input.add(new Entry(item.text, item.timestamp, item.pinned));
-        List<Entry> kept = applyPolicy(input, recentLimit(), maxAgeDays(), System.currentTimeMillis());
-        ArrayList<Item> result = new ArrayList<>(kept.size());
-        for (Entry entry : kept) result.add(new Item(entry.text, entry.timestamp, entry.pinned));
-        return result;
-    }
-
     /** Pure retention policy used by storage and deterministic JVM regression tests. */
     static List<Entry> applyPolicy(List<Entry> entries, int recentLimit, int maxAgeDays, long now) {
         int limit = Math.max(0, recentLimit);
-        long cutoff = maxAgeDays <= 0 ? Long.MIN_VALUE
+        long cutoff = maxAgeDays == -1 ? now - 3600000L : maxAgeDays <= 0 ? Long.MIN_VALUE
                 : now - maxAgeDays * 24L * 60 * 60 * 1000;
         ArrayList<Entry> pinned = new ArrayList<>();
         ArrayList<Entry> recent = new ArrayList<>();
         if (entries != null) for (Entry entry : entries) {
-            if (entry == null || !canStore(entry.text)) continue;
+            if (entry == null || entry.text == null || entry.bytes > MAX_TEXT_BYTES || entry.text.length()>MAX_TEXT_CHARS || entry.text.trim().isEmpty()) continue;
             if (entry.pinned) pinned.add(entry);
             else if (entry.timestamp >= cutoff) recent.add(entry);
         }
         Comparator<Entry> newestFirst = (left, right) -> Long.compare(right.timestamp, left.timestamp);
-        Collections.sort(pinned, newestFirst);
+        Collections.sort(pinned, (a,b)->Long.compare(b.rank,a.rank));
         Collections.sort(recent, newestFirst);
         if (pinned.size() > MAX_PINNED) pinned.subList(MAX_PINNED, pinned.size()).clear();
         if (recent.size() > limit) recent.subList(limit, recent.size()).clear();
         ArrayList<Entry> kept = new ArrayList<>();
         int bytes = 0;
         for (Entry entry : pinned) {
-            int size = entry.text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            int size = entry.bytes;
             if (bytes + size <= MAX_TOTAL_BYTES) { kept.add(entry); bytes += size; }
         }
         for (Entry entry : recent) {
-            int size = entry.text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            int size = entry.bytes;
             if (bytes + size <= MAX_TOTAL_BYTES) { kept.add(entry); bytes += size; }
         }
         return kept;
     }
 
+    long nextExpiration(List<Entry> rows) {
+        int days=maxAgeDays();
+        if (days==0) return 0;
+        long age=days==-1?3600000L:days*86400000L;
+        for (int i=rows.size()-1;i>=0;i--) {
+            Entry e=rows.get(i);
+            if (!e.pinned) return Math.max(1,e.timestamp+age+1-System.currentTimeMillis());
+        }
+        return 0;
+    }
+
     private int recentLimit() {
         String value = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getString("clipboard_limit", String.valueOf(DEFAULT_RECENT_LIMIT));
-        try { return Math.max(5, Math.min(100, Integer.parseInt(value))); }
+        try { return Math.max(5, Math.min(500, Integer.parseInt(value))); }
         catch (NumberFormatException ignored) { return DEFAULT_RECENT_LIMIT; }
     }
 
     private int maxAgeDays() {
         String value = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getString("clipboard_retention_days", String.valueOf(DEFAULT_MAX_AGE_DAYS));
-        try { return Math.max(0, Math.min(365, Integer.parseInt(value))); }
+        try { return Math.max(-1, Math.min(365, Integer.parseInt(value))); }
         catch (NumberFormatException ignored) { return DEFAULT_MAX_AGE_DAYS; }
-    }
-
-    private synchronized void writeItems(List<Item> items) {
-        if (suspended) return;
-        ArrayList<Item> normalized = normalize(items);
-        cachedItems = copyItems(normalized);
-        dirty = true;
-        long revision = ++writeRevision;
-        if (pendingWrite != null) pendingWrite.cancel(false);
-        List<Item> snapshot = copyItems(normalized);
-        pendingWrite = writer.schedule(() -> {
-            synchronized (this) {
-                if (suspended || revision != writeRevision) return;
-                try {
-                    persist(snapshot);
-                    dirty = false;
-                } catch (RuntimeException error) {
-                    Log.e(TAG, "history write failed: " + error.getClass().getSimpleName());
-                } finally { pendingWrite = null; }
-            }
-        }, 150, TimeUnit.MILLISECONDS);
-    }
-
-    private void persist(List<Item> items) {
-        JSONArray array = new JSONArray();
-        for (Item item : items) {
-            JSONObject value = new JSONObject();
-            try {
-                value.put("id", id(item.text));
-                value.put("text", item.text);
-                value.put("time", item.timestamp);
-                value.put("pinned", item.pinned);
-                array.put(value);
-            } catch (Exception error) {
-                Log.e(TAG, "history encode failed: " + error.getClass().getSimpleName());
-            }
-        }
-        if (!SecureLocalStore.write(context, PREFS, KEY_ALIAS, array.toString()))
-            throw new IllegalStateException("剪贴板保存失败，已有数据已保留");
-    }
-
-    private synchronized void flushPendingWrites() {
-        if (pendingWrite != null) pendingWrite.cancel(false);
-        pendingWrite = null;
-        if (!dirty || suspended || cachedItems == null) return;
-        persist(copyItems(cachedItems));
-        dirty = false;
-    }
-
-    private static Item find(List<Item> items, String text) {
-        for (Item item : items) if (item.text.equals(text)) return item;
-        return null;
     }
 
     static String id(String text) {

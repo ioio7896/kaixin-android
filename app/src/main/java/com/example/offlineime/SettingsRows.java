@@ -78,7 +78,23 @@ final class SettingsRows {
                 control.setChecked(checked);
                 row.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
             };
-            if (checked && enablePrompt != 0) {
+            if ("clipboard_enabled".equals(key) && !checked) {
+                RoundedCardPopup.showDialog(new AlertDialog.Builder(host)
+                        .setTitle("关闭剪贴板历史")
+                        .setMessage("是否保留已保存的记录？清除将包括固定内容，不能撤销。")
+                        .setPositiveButton("关闭并保留",(d,w)->apply.run())
+                        .setNeutralButton("关闭并清除",(d,w)->{
+                            apply.run();
+                            PersonalDataIO.EXECUTOR.execute(()->{
+                                try {
+                                    ClipboardHistoryStore.clearFromSettings(host);
+                                    preferences.edit().putLong("clipboard_reset",System.currentTimeMillis()).apply();
+                                } catch (RuntimeException error) {
+                                    PersonalDataIO.MAIN.post(()->android.widget.Toast.makeText(host,"历史清除失败，请重试",android.widget.Toast.LENGTH_SHORT).show());
+                                }
+                            });
+                        }).setNegativeButton("取消",null).create());
+            } else if (checked && enablePrompt != 0) {
                 RoundedCardPopup.showDialog(new AlertDialog.Builder(host)
                         .setTitle(label)
                         .setMessage(enablePrompt)
@@ -190,9 +206,13 @@ final class SettingsRows {
     private TextView stepButton(String symbol, String description) {
         TextView button = host.text(symbol, UiTokens.TITLE_SP, palette.accent);
         button.setGravity(Gravity.CENTER);
+        button.setIncludeFontPadding(false);
         button.setContentDescription(description);
-        button.setBackground(SettingsUi.pressable(host, ios ? Color.TRANSPARENT : palette.accentSoft,
-                palette.surfaceMuted, ios ? 12 : 8));
+        int fill = ios ? palette.surfaceMuted : palette.accentSoft;
+        int stroke = ios ? palette.divider
+                : KeyboardTheme.withAlpha(palette.accent, UiTokens.isDark(host) ? 0x42 : 0x26);
+        int ripple = KeyboardTheme.withAlpha(palette.accent, UiTokens.isDark(host) ? 0x38 : 0x22);
+        button.setBackground(SettingsUi.insetCapsule(host, fill, ripple, stroke, 0.75f, 7, 7));
         button.setFocusable(true);
         return button;
     }
@@ -218,19 +238,30 @@ final class SettingsRows {
         titleParams.bottomMargin = host.dp(10);
         control.addView(title, titleParams);
         LinearLayout segments = new LinearLayout(host);
-        segments.setPadding(host.dp(2), host.dp(2), host.dp(2), host.dp(2));
+        segments.setPadding(host.dp(3), host.dp(3), host.dp(3), host.dp(3));
         TextView[] options = new TextView[labels.length];
         Runnable repaint = () -> {
             title.setTextColor(palette.textPrimary);
-            segments.setBackground(host.roundRect(palette.surfaceMuted, ios ? 10 : 6));
+            segments.setBackground(SettingsUi.capsule(host, palette.surfaceMuted, palette.divider, 0.75f));
             String selected = selection.get();
+            boolean dark = UiTokens.isDark(host);
             for (int i = 0; i < options.length; i++) {
                 boolean active = values[i].equals(selected);
                 options[i].setSelected(active);
                 int selectedFill = ios ? palette.surface : palette.accent;
                 options[i].setTextColor(active && !ios
-                        ? SettingsUi.contrastingInk(selectedFill) : palette.textPrimary);
-                options[i].setBackground(host.roundRect(active ? selectedFill : Color.TRANSPARENT, ios ? 8 : 5));
+                        ? SettingsUi.contrastingInk(selectedFill)
+                        : active ? palette.textPrimary : palette.textSecondary);
+                options[i].setTypeface(android.graphics.Typeface.create(
+                        active ? "sans-serif-medium" : "sans-serif", android.graphics.Typeface.NORMAL));
+                if (active) {
+                    int activeStroke = ios ? palette.divider : Color.TRANSPARENT;
+                    options[i].setBackground(SettingsUi.capsule(host, selectedFill, activeStroke, ios ? 0.6f : 0f));
+                } else {
+                    int ripple = KeyboardTheme.withAlpha(palette.accent, dark ? 0x24 : 0x16);
+                    options[i].setBackground(SettingsUi.pressableCapsule(
+                            host, Color.TRANSPARENT, ripple, Color.TRANSPARENT, 0f));
+                }
                 options[i].setElevation(active && ios ? host.dp(1) : 0);
                 options[i].setContentDescription(host.getString(R.string.settings_label_summary, label, labels[i]));
             }
@@ -240,8 +271,10 @@ final class SettingsRows {
             final int index = i;
             TextView option = host.text(labels[i], UiTokens.CAPTION_SP, palette.textPrimary);
             option.setGravity(Gravity.CENTER);
-            option.setPadding(host.dp(2), host.dp(2), host.dp(2), host.dp(2));
-            option.setMinHeight(host.dp(48));
+            option.setSingleLine(true);
+            option.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            option.setPadding(host.dp(8), host.dp(4), host.dp(8), host.dp(4));
+            option.setMinHeight(host.dp(42));
             option.setOnClickListener(v -> {
                 preferences.edit().putString(key, values[index]).apply();
                 repaint.run();
@@ -313,16 +346,21 @@ final class SettingsRows {
         row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         TextView value = createChoiceButton(label, key, defaultValue, labels, values, ignored -> true);
         value.setGravity(Gravity.CENTER);
-        value.setSingleLine(false);
-        value.setMaxLines(3);
+        value.setSingleLine(true);
+        value.setEllipsize(android.text.TextUtils.TruncateAt.END);
         value.setFocusable(false);
-        value.setMinimumHeight(host.dp(UiTokens.MIN_TOUCH));
-        value.setPadding(host.dp(10), host.dp(5), host.dp(10), host.dp(5));
-        value.setMaxWidth(host.dp(148));
+        value.setMinimumHeight(host.dp(34));
+        value.setPadding(host.dp(12), host.dp(6), host.dp(10), host.dp(6));
+        value.setMaxWidth(host.dp(164));
         value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         host.bindPalette(value, () -> {
+            boolean dark = UiTokens.isDark(host);
+            int chipFill = ios ? palette.surfaceMuted : palette.accentSoft;
+            int chipStroke = ios ? palette.divider
+                    : KeyboardTheme.withAlpha(palette.accent, dark ? 0x3a : 0x22);
             value.setTextColor(ios ? palette.textSecondary : palette.accent);
-            value.setBackgroundColor(Color.TRANSPARENT);
+            value.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+            value.setBackground(SettingsUi.capsule(host, chipFill, chipStroke, 0.75f));
         });
         LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(-2, -2);
         valueParams.leftMargin = host.dp(8);

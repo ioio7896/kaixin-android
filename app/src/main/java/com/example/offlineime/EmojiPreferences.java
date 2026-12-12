@@ -16,14 +16,41 @@ final class EmojiPreferences {
     private static final String CUSTOM = "custom_v1";
     private static final int MAX_RECENT = 32;
     private static final int MAX_CUSTOM = 60;
+    private static volatile String cachedRecentRaw;
+    private static volatile List<String> cachedRecentList = Collections.emptyList();
 
     private EmojiPreferences() { }
 
     static List<String> recent(SharedPreferences prefs) {
-        List<String> values = read(prefs, RECENT);
-        if (values != null) return values;
+        String raw = prefs.getString(RECENT, null);
+        if (raw != null) {
+            if (raw.equals(cachedRecentRaw)) return new ArrayList<>(cachedRecentList);
+            List<String> parsed = parseJsonArray(raw);
+            if (parsed != null) {
+                cachedRecentList = Collections.unmodifiableList(parsed);
+                cachedRecentRaw = raw;
+                return new ArrayList<>(parsed);
+            }
+        }
         String legacy = prefs.getString("recent", "");
         return legacy.isEmpty() ? new ArrayList<>() : new ArrayList<>(java.util.Arrays.asList(legacy.split("\\|")));
+    }
+
+    static List<String> recentView(SharedPreferences prefs) {
+        String raw = prefs.getString(RECENT, null);
+        if (raw != null) {
+            if (raw.equals(cachedRecentRaw)) return cachedRecentList;
+            List<String> parsed = parseJsonArray(raw);
+            if (parsed != null) {
+                List<String> unmodifiable = Collections.unmodifiableList(parsed);
+                cachedRecentList = unmodifiable;
+                cachedRecentRaw = raw;
+                return unmodifiable;
+            }
+        }
+        String legacy = prefs.getString("recent", "");
+        return legacy.isEmpty() ? Collections.emptyList()
+                : Collections.unmodifiableList(java.util.Arrays.asList(legacy.split("\\|")));
     }
 
     static void remember(SharedPreferences prefs, String glyph) {
@@ -32,25 +59,27 @@ final class EmojiPreferences {
 
     static void remember(SharedPreferences prefs, EmojiCatalog catalog, String glyph) {
         if (glyph == null || glyph.isEmpty()) return;
-        String normalized = catalog == null ? glyph : catalog.base(glyph);
+        String normalized = baseOf(catalog, glyph);
         List<String> values = recent(prefs);
-        if (catalog != null) {
-            values.removeIf(item -> item.equals(glyph) || catalog.base(item).equals(normalized));
-        } else {
-            values.remove(glyph);
-        }
+        values.removeIf(item -> item.equals(glyph) || baseOf(catalog, item).equals(normalized));
         values.add(0, normalized);
-        prefs.edit().putString(RECENT, new JSONArray(values.subList(0, Math.min(MAX_RECENT, values.size()))).toString()).apply();
+        List<String> trimmed = new ArrayList<>(values.subList(0, Math.min(MAX_RECENT, values.size())));
+        String encoded = new JSONArray(trimmed).toString();
+        cachedRecentList = Collections.unmodifiableList(trimmed);
+        cachedRecentRaw = encoded;
+        prefs.edit().putString(RECENT, encoded).apply();
     }
 
     static void removeRecent(SharedPreferences prefs, EmojiCatalog catalog, String glyph) {
         if (glyph == null || glyph.isEmpty()) return;
-        String base = catalog == null ? glyph : catalog.base(glyph);
+        String base = baseOf(catalog, glyph);
         List<String> values = recent(prefs);
-        boolean removed = values.removeIf(item -> item.equals(glyph)
-                || (catalog != null && catalog.base(item).equals(base)));
+        boolean removed = values.removeIf(item -> item.equals(glyph) || baseOf(catalog, item).equals(base));
         if (removed) {
-            prefs.edit().putString(RECENT, new JSONArray(values).toString()).apply();
+            String encoded = new JSONArray(values).toString();
+            cachedRecentList = Collections.unmodifiableList(new ArrayList<>(values));
+            cachedRecentRaw = encoded;
+            prefs.edit().putString(RECENT, encoded).apply();
         }
     }
 
@@ -118,15 +147,20 @@ final class EmojiPreferences {
         }
     }
 
+    static String baseOf(EmojiCatalog catalog, String glyph) {
+        return catalog != null ? catalog.base(glyph) : EmojiCatalog.stripSkinTone(glyph);
+    }
+
     static String preferred(SharedPreferences prefs, EmojiCatalog catalog, String glyph) {
-        if (!catalog.hasToneChoices(glyph)) return glyph;
-        String base = catalog.base(glyph);
-        String variant = prefs.getString(toneKey(base), base);
-        return catalog.base(variant).equals(base) && EmojiCatalog.visible(variant) ? variant : base;
+        if (catalog != null && !catalog.hasToneChoices(glyph)) return glyph;
+        String base = baseOf(catalog, glyph);
+        String variant = prefs.getString(toneKey(base), null);
+        if (variant == null || variant.equals(base)) return base;
+        return baseOf(catalog, variant).equals(base) && EmojiCatalog.visible(variant) ? variant : base;
     }
 
     static void saveTone(SharedPreferences prefs, EmojiCatalog catalog, String variant) {
-        String base = catalog.base(variant);
+        String base = baseOf(catalog, variant);
         SharedPreferences.Editor editor = prefs.edit();
         if (base.equals(variant)) editor.remove(toneKey(base));
         else editor.putString(toneKey(base), variant);
@@ -136,11 +170,14 @@ final class EmojiPreferences {
     private static String toneKey(String glyph) { return "tone_" + EmojiCatalog.key(glyph); }
 
     private static List<String> read(SharedPreferences prefs, String key) {
-        String json = prefs.getString(key, null);
+        return parseJsonArray(prefs.getString(key, null));
+    }
+
+    private static List<String> parseJsonArray(String json) {
         if (json == null) return null;
         try {
             JSONArray array = new JSONArray(json);
-            List<String> values = new ArrayList<>();
+            List<String> values = new ArrayList<>(array.length());
             for (int i = 0; i < array.length(); i++) {
                 String value = array.getString(i);
                 if (!value.isEmpty()) values.add(value);

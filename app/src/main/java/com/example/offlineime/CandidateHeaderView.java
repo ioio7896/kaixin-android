@@ -4,9 +4,12 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
+import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.RelativeSizeSpan;
@@ -14,10 +17,12 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -66,6 +71,8 @@ final class CandidateHeaderView extends FrameLayout {
         }
     }
 
+    private static final int POPUP_LEFT = Gravity.getAbsoluteGravity(Gravity.START, View.LAYOUT_DIRECTION_LTR);
+
     private final Host host;
     private final LinearLayout toolbarRow;
     private final LinearLayout candidateBar;
@@ -74,7 +81,13 @@ final class CandidateHeaderView extends FrameLayout {
     private final ImageView expandCandidates;
     private final TextView composingReading;
     private final GradientDrawable readingChipBackground = new GradientDrawable();
+    private final PopupWindow composingPopup;
+    private final Rect displayFrame = new Rect();
+    private final int[] anchorPosition = new int[2];
+    private final Runnable syncComposingOverlay = this::updateComposingOverlay;
     private View expandedHeaderTitle;
+    private String activeComposingReading = "";
+    private int lastOverlayX, lastOverlayY, lastOverlayWidth, lastOverlayHeight;
 
     private final ArrayList<Integer> visibleCandidateIndexes = new ArrayList<>(15);
     private final ArrayList<CandidateSlot> candidatePool = new ArrayList<>();
@@ -94,7 +107,7 @@ final class CandidateHeaderView extends FrameLayout {
     private long activeStyleRevision;
     private int candidatePageStart;
     private int styledExpandThemeKey;
-    private int styledReadingChipBg;
+    private int styledReadingThemeKey;
     private boolean expandShowingClose;
 
     public CandidateHeaderView(Context context) {
@@ -115,24 +128,41 @@ final class CandidateHeaderView extends FrameLayout {
         candidateBar.setBaselineAligned(false);
 
         composingReading = new TextView(context);
-        composingReading.setGravity(Gravity.CENTER);
-        composingReading.setTextSize(12.5f);
+        composingReading.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        composingReading.setTextSize(13f);
         composingReading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         composingReading.setSingleLine(true);
         composingReading.setIncludeFontPadding(false);
-        composingReading.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        composingReading.setPadding(dp(9), dp(4), dp(9), dp(4));
-        composingReading.setMaxWidth(dp(104));
-        readingChipBackground.setCornerRadius(dp(8));
+        composingReading.setEllipsize(android.text.TextUtils.TruncateAt.START);
+        composingReading.setPadding(dp(11), dp(4), dp(11), dp(4));
+        composingReading.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        readingChipBackground.setCornerRadius(dp(12));
         composingReading.setBackground(readingChipBackground);
-        composingReading.setVisibility(GONE);
-        LinearLayout.LayoutParams readingParams = new LinearLayout.LayoutParams(-2, -2);
-        readingParams.setMargins(dp(6), 0, dp(4), 0);
-        candidateBar.addView(composingReading, readingParams);
+
+        composingPopup = new PopupWindow(composingReading, 0, 0, false);
+        composingPopup.setTouchable(false);
+        composingPopup.setFocusable(false);
+        composingPopup.setAnimationStyle(0);
+        composingPopup.setAttachedInDecor(false);
+        composingPopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        composingPopup.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
+        composingPopup.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        if (Build.VERSION.SDK_INT >= 29) composingPopup.setIsLaidOutInScreen(true);
+
+        addOnLayoutChangeListener((view, left, top, right, bottom,
+                oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (!activeComposingReading.isEmpty()) post(syncComposingOverlay);
+        });
 
         candidateScroll = new HorizontalScrollView(context) {
             @Override protected void onScrollChanged(int x, int y, int oldX, int oldY) {
                 super.onScrollChanged(x, y, oldX, oldY);
+                if (x > oldX && getContext() instanceof OfflineImeService) {
+                    OfflineImeService service = (OfflineImeService) getContext();
+                    if (getChildCount() > 0 && x + 2 * getWidth() >= getChildAt(0).getWidth())
+                        service.requestAllCandidates();
+                    service.requestMoreCandidates();
+                }
                 scheduleCandidateStripAppend();
             }
 
@@ -213,6 +243,99 @@ final class CandidateHeaderView extends FrameLayout {
 
     void hideCandidateBar() {
         candidateBar.setVisibility(GONE);
+        activeComposingReading = "";
+        dismissComposingOverlay();
+    }
+
+    void dismissComposingOverlay() {
+        removeCallbacks(syncComposingOverlay);
+        if (composingPopup.isShowing()) {
+            try {
+                composingPopup.dismiss();
+            } catch (IllegalArgumentException ignored) { }
+        }
+    }
+
+    void repositionComposingOverlay() {
+        if (!activeComposingReading.isEmpty()) post(syncComposingOverlay);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        dismissComposingOverlay();
+        super.onDetachedFromWindow();
+    }
+
+    @Override protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (visibility != VISIBLE) dismissComposingOverlay();
+        else if (!activeComposingReading.isEmpty()) post(syncComposingOverlay);
+    }
+
+    private void updateComposingOverlay() {
+        if (activeComposingReading.isEmpty()
+                || candidateBar.getVisibility() != VISIBLE
+                || expandedHeaderTitle != null
+                || (host != null && host.isCandidateListShown())
+                || !isAttachedToWindow() || !isShown() || getWindowToken() == null) {
+            dismissComposingOverlay();
+            return;
+        }
+        int hostWidth = getWidth();
+        int hostHeight = getHeight();
+        if (hostWidth <= 0 || hostHeight <= 0) {
+            post(syncComposingOverlay);
+            return;
+        }
+        if (host != null && host.theme() != null) {
+            KeyboardTheme theme = host.theme();
+            int themeKey = theme.background * 31 + theme.text * 17 + (theme.isDark ? 1 : 0);
+            if (styledReadingThemeKey != themeKey) {
+                styledReadingThemeKey = themeKey;
+                int fill = KeyboardTheme.withAlpha(theme.background, theme.isDark ? 0xba : 0xcc);
+                int stroke = KeyboardTheme.withAlpha(theme.text, theme.isDark ? 0x2c : 0x1c);
+                readingChipBackground.setColor(fill);
+                readingChipBackground.setStroke(Math.max(1, Math.round(0.75f * getResources().getDisplayMetrics().density)), stroke);
+                composingReading.setTextColor(KeyboardTheme.readableText(theme.text, theme.background));
+            }
+        }
+        if (!android.text.TextUtils.equals(composingReading.getText(), activeComposingReading)) {
+            composingReading.setText(activeComposingReading);
+        }
+        int maxWidth = Math.max(dp(80), hostWidth - dp(16));
+        composingReading.setMaxWidth(maxWidth);
+        composingReading.measure(
+                MeasureSpec.makeMeasureSpec(maxWidth, MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+        int width = Math.max(dp(28), Math.min(maxWidth, composingReading.getMeasuredWidth()));
+        int height = Math.max(dp(26), composingReading.getMeasuredHeight());
+
+        getWindowVisibleDisplayFrame(displayFrame);
+        getLocationOnScreen(anchorPosition);
+        int left = anchorPosition[0] + dp(8);
+        int top = anchorPosition[1] - height - dp(4);
+        if (displayFrame.width() > dp(16) && displayFrame.height() > height + dp(8)) {
+            left = Math.max(displayFrame.left + dp(4),
+                    Math.min(left, displayFrame.right - dp(4) - width));
+            top = Math.max(displayFrame.top + dp(4), top);
+        }
+        int offsetX = left - anchorPosition[0];
+        int offsetY = top - anchorPosition[1] - hostHeight;
+        try {
+            if (!composingPopup.isShowing()) {
+                composingPopup.setWidth(width);
+                composingPopup.setHeight(height);
+                composingPopup.showAsDropDown(this, offsetX, offsetY, POPUP_LEFT);
+            } else if (offsetX != lastOverlayX || offsetY != lastOverlayY
+                    || width != lastOverlayWidth || height != lastOverlayHeight) {
+                composingPopup.update(this, offsetX, offsetY, width, height);
+            }
+            lastOverlayX = offsetX;
+            lastOverlayY = offsetY;
+            lastOverlayWidth = width;
+            lastOverlayHeight = height;
+        } catch (WindowManager.BadTokenException | IllegalStateException unavailableWindow) {
+            dismissComposingOverlay();
+        }
     }
 
     void applyHeight(int heightPx) {
@@ -242,6 +365,7 @@ final class CandidateHeaderView extends FrameLayout {
 
     void showExpandedTitle(OfflineImeService.Mode mode, String input, String reading, int count,
                            KeyboardTheme theme, int heightPx) {
+        dismissComposingOverlay();
         clearExpandedTitle();
         LinearLayout titleRow = new KeyTouchRow(getContext());
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -282,6 +406,7 @@ final class CandidateHeaderView extends FrameLayout {
 
     void resetForRowsRemoved() {
         cancelCandidateTouch();
+        dismissComposingOverlay();
         clearExpandedTitle();
         renderedCandidateWords = null;
         renderedCandidateMode = null;
@@ -298,16 +423,7 @@ final class CandidateHeaderView extends FrameLayout {
                         boolean candidateFirstFramePending, long styleRevision, String surfaceKey) {
         if (host == null) return;
         KeyboardTheme theme = host.theme();
-        if (!android.text.TextUtils.equals(composingReading.getText(), reading)) composingReading.setText(reading);
-        int chipBg = theme.candidateChipBackground;
-        if (styledReadingChipBg != chipBg) {
-            styledReadingChipBg = chipBg;
-            readingChipBackground.setColor(chipBg);
-        }
-        if (composingReading.getCurrentTextColor() != theme.candidateChipText)
-            composingReading.setTextColor(theme.candidateChipText);
-        int readingVisibility = reading.isEmpty() ? GONE : VISIBLE;
-        if (composingReading.getVisibility() != readingVisibility) composingReading.setVisibility(readingVisibility);
+        activeComposingReading = reading == null ? "" : reading;
 
         boolean candidateInputChanged = !input.equals(renderedCandidateInput);
         List<PinyinDictionary.Entry> displayWords = !candidateSurfaceReady && words.isEmpty()
@@ -342,7 +458,7 @@ final class CandidateHeaderView extends FrameLayout {
             nextCandidateStripIndex = page * pageSize;
             candidatePageStart = nextCandidateStripIndex;
             activeStyleRevision = styleRevision;
-            int visibleEstimate = Math.max(8, Math.min(15,
+            int visibleEstimate = Math.max(8, Math.min(24,
                     KeyboardPlacement.width(getContext(), host.settings()) / 42));
             int initialCount = candidateInputChanged || candidatePage != renderedCandidatePage
                     ? visibleEstimate : Math.max(visibleEstimate, previousCount);
@@ -402,6 +518,7 @@ final class CandidateHeaderView extends FrameLayout {
             renderedCandidateWords = displayWords;
             scheduleCandidateStripAppend();
         }
+        updateComposingOverlay();
     }
 
     private CandidateSlot createCandidateSlot() {
@@ -525,7 +642,16 @@ final class CandidateHeaderView extends FrameLayout {
     static void applyCandidateStyle(TextView item, String word, boolean first, KeyboardTheme theme,
                                     CandidateTextStyle style, int number, boolean expanded) {
         float density = item.getResources().getDisplayMetrics().density;
-        int padding = Math.round((expanded ? style.pagePaddingDp : style.barPaddingDp) * density);
+        int length = word.codePointCount(0, word.length());
+        int paddingDp = expanded ? style.pagePaddingDp : style.barPaddingDp;
+        if (!expanded && (length == 2 || length == 3) && Character.isIdeographic(word.codePointAt(0))) {
+            paddingDp = Math.max(5, paddingDp - (length == 2 ? 4 : 5));
+        }
+        int padding = Math.round(paddingDp * density);
+        // Reset the bound on recycled cells. The expanded grid measures its own widths.
+        int screen = item.getResources().getDisplayMetrics().widthPixels;
+        item.setMaxWidth(!expanded && length > 4 ? Math.max(Math.round(108 * density), screen * 2 / 5)
+                : Integer.MAX_VALUE);
         String marker = number > 0 ? number + " " : "";
         SpannableString label = new SpannableString(marker + word);
         if (!marker.isEmpty()) {

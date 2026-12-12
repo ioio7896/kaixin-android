@@ -58,7 +58,8 @@ final class NativeEngine {
     /** Canonical {@code syl'syl} reading, or {@code !message} when invalid. */
     static native String canonicalReading(String code, String word);
 
-    static native boolean learn(long handle, String reading, String word, boolean english);
+    // 0 rejected, 1 pending confirmation, 2 visible ranking changed.
+    static native int learn(long handle, String reading, String word, boolean english);
     static native void learnContext(long handle, String previous2, String previous, String word);
     /** Rows of word, readings (';'), aliases (';'), pinned ("1"/"0"). */
     static native void setCustomWords(long handle, String[] rows);
@@ -81,7 +82,7 @@ final class NativeEngine {
     static native boolean setPinned(long handle, String word, boolean pinned);
     static native String convertHan(long handle, String text, boolean traditional);
     /** Null elements denote unchanged strings; a null array means no batch was produced. */
-    static native String[] convertHanBatch(long handle, String[] words, long cancelGen);
+    static native String[] convertHanBatch(long handle, String[] words, boolean traditional, long cancelGen);
     static native byte[] suggestStroke(long handle, String strokes, boolean traditional, int limit,
                                        long cancelGen);
 

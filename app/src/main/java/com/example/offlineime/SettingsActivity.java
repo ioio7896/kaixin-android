@@ -88,10 +88,10 @@ public final class SettingsActivity extends Activity {
         toolbar.addView(toolbarTitle, new LinearLayout.LayoutParams(0, -2, 1));
 
         TextView offlineBadge = text(getString(R.string.settings_offline), UiTokens.CAPTION_SP, palette.accent);
-        offlineBadge.setGravity(Gravity.CENTER);
         offlineBadge.setMinimumHeight(dp(28));
-        offlineBadge.setPadding(dp(8), dp(4), dp(8), dp(4));
-        offlineBadge.setBackground(roundRect(palette.accentSoft, 14));
+        SettingsUi.styleCapsuleBadge(offlineBadge, this, palette.accentSoft,
+                KeyboardTheme.withAlpha(palette.accent, UiTokens.isDark(this) ? 0x44 : 0x28),
+                palette.accent, 12, 4);
         toolbar.addView(offlineBadge, new LinearLayout.LayoutParams(-2, -2));
         root.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
 
@@ -166,11 +166,16 @@ public final class SettingsActivity extends Activity {
         appTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         if (Build.VERSION.SDK_INT >= 28) appTitle.setAccessibilityHeading(true);
         heading.addView(appTitle, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView skinButton = text(getString(R.string.settings_skin_title), 14, palette.accent);
+        TextView skinButton = text(getString(R.string.settings_skin_title), 13, palette.accent);
         skinButton.setGravity(Gravity.CENTER);
+        skinButton.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         skinButton.setMinimumHeight(dp(UiTokens.MIN_TOUCH));
-        skinButton.setPaddingRelative(dp(8), 0, dp(8), 0);
-        skinButton.setBackground(pressableRoundRect(Color.TRANSPARENT, palette.accentSoft, 8));
+        skinButton.setPaddingRelative(dp(14), 0, dp(14), 0);
+        boolean dark = UiTokens.isDark(this);
+        skinButton.setBackground(SettingsUi.insetCapsule(this, palette.accentSoft,
+                KeyboardTheme.withAlpha(palette.accent, dark ? 0x38 : 0x22),
+                KeyboardTheme.withAlpha(palette.accent, dark ? 0x44 : 0x28),
+                0.75f, 0, 7));
         skinButton.setContentDescription(getString(R.string.settings_skin_title) + "，"
                 + getString(iosSettingsSkin ? R.string.settings_skin_ios : R.string.settings_skin_fluent));
         skinButton.setOnClickListener(v -> SettingsSkin.showPicker(this, v));
@@ -465,14 +470,17 @@ public final class SettingsActivity extends Activity {
                 if (danger || secondary || primary) {
                     SettingsUi.styleActionButton(button, this, palette, primary, danger);
                 } else {
+                    boolean darkMode = UiTokens.isDark(this);
                     button.setAllCaps(false);
                     button.setTextSize(15);
+                    button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                     button.setTextColor(palette.accent);
-                    button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-                    button.setPadding(0, 0, 0, 0);
-                    button.setMinHeight(dp(48));
-                    button.setBackground(pressableRoundRect(Color.TRANSPARENT,
-                            palette.accentSoft, SettingsUi.CONTROL_RADIUS));
+                    button.setGravity(Gravity.CENTER);
+                    button.setPadding(dp(18), 0, dp(18), 0);
+                    button.setMinHeight(dp(46));
+                    button.setBackground(SettingsUi.pressableCapsule(this, palette.surfaceMuted,
+                            KeyboardTheme.withAlpha(palette.accent, darkMode ? 0x30 : 0x1e),
+                            palette.divider, 0.75f));
                 }
             });
             if (button.getLayoutParams() instanceof LinearLayout.LayoutParams) {
@@ -480,8 +488,8 @@ public final class SettingsActivity extends Activity {
                 params.height = -2;
                 params.leftMargin = dp(SettingsUi.CARD_INSET);
                 params.rightMargin = dp(SettingsUi.CARD_INSET);
-                params.topMargin = dp(danger ? 16 : 4);
-                params.bottomMargin = dp(secondary ? 16 : 4);
+                params.topMargin = dp(danger ? 14 : 6);
+                params.bottomMargin = dp(secondary ? 14 : 6);
                 button.setLayoutParams(params);
             }
         } else if (view instanceof EditText) {

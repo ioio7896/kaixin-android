@@ -4,10 +4,11 @@
 //! The catalog is compiled once per Java-side `EmojiCatalog` instance and kept
 //! here as a native index; queries then cross JNI once and return only glyphs.
 
-use std::collections::HashMap;
+use crate::fxhash::FxHashMap;
 
 pub struct Item {
     glyph: String,
+    glyph_key: String,
     name_lower: String,
     searchable: String,
     base: String,
@@ -31,7 +32,7 @@ pub struct Index {
     items: Vec<Item>,
     texts: Vec<TextEntry>,
     wechat: Vec<WeChatEntry>,
-    base_of: HashMap<String, String>,
+    base_of: FxHashMap<String, String>,
 }
 
 const PINYIN_EXPANSIONS: &[(&str, &str)] = &[
@@ -57,7 +58,8 @@ const PINYIN_EXPANSIONS: &[(&str, &str)] = &[
 
 pub fn build(item_rows: &[String], text_rows: &[String], wechat_rows: &[String]) -> Index {
     let mut items = Vec::with_capacity(item_rows.len());
-    let mut base_of = HashMap::with_capacity(item_rows.len());
+    let mut base_of = FxHashMap::default();
+    base_of.reserve(item_rows.len());
     for row in item_rows {
         let mut parts = row.splitn(5, '\t');
         let (Some(glyph), Some(name), Some(searchable), Some(base), Some(visible)) =
@@ -67,6 +69,7 @@ pub fn build(item_rows: &[String], text_rows: &[String], wechat_rows: &[String])
         };
         base_of.insert(glyph.to_string(), base.to_string());
         items.push(Item {
+            glyph_key: key(glyph),
             glyph: glyph.to_string(),
             name_lower: name.to_lowercase(),
             searchable: searchable.to_lowercase(),
@@ -132,12 +135,12 @@ pub fn search(
         })
         .collect();
 
-    let mut usage_rank: HashMap<String, i32> = HashMap::new();
+    let mut usage_rank: FxHashMap<&str, i32> = FxHashMap::default();
     let mut next_rank = 0i32;
     for glyph in favorites.iter().chain(recent.iter()) {
         let base = index.base_of.get(glyph).map(String::as_str).unwrap_or(glyph.as_str());
         if !usage_rank.contains_key(base) {
-            usage_rank.insert(base.to_string(), next_rank);
+            usage_rank.insert(base, next_rank);
             next_rank += 1;
         }
     }
@@ -145,14 +148,14 @@ pub fn search(
     let literal_query = key(&normalized);
     let tones = normalized.contains("肤色") || normalized.contains("skin tone");
 
-    let mut best: HashMap<String, (i32, i32, i32)> = HashMap::new();
+    let mut best: FxHashMap<String, (i32, i32, i32)> = FxHashMap::default();
     let mut order = 0i32;
 
     for item in &index.items {
         if !item.visible {
             continue;
         }
-        let literal = key(&item.glyph) == literal_query;
+        let literal = item.glyph_key == literal_query;
         if !literal && !tones && item.base != item.glyph {
             continue;
         }
@@ -161,7 +164,7 @@ pub fn search(
             tier = 0;
         } else if matches_all(&item.searchable, &variants) {
             let prefix = matches_prefix(&item.name_lower, &variants[0]);
-            tier = if usage_rank.contains_key(&item.base) {
+            tier = if usage_rank.contains_key(item.base.as_str()) {
                 1
             } else if prefix {
                 2
@@ -170,7 +173,7 @@ pub fn search(
             };
         }
         if tier >= 0 {
-            let rank = usage_rank.get(&item.base).copied().unwrap_or(i32::MAX);
+            let rank = usage_rank.get(item.base.as_str()).copied().unwrap_or(i32::MAX);
             add_best(&mut best, &item.glyph, tier, rank, order);
             order += 1;
         }
@@ -181,7 +184,7 @@ pub fn search(
         if entry.glyph_lower == normalized || entry.description_lower == normalized {
             tier = 0;
         } else if matches_all(&entry.searchable, &variants) {
-            let rank = usage_rank.get(&entry.glyph);
+            let rank = usage_rank.get(entry.glyph.as_str());
             tier = if rank.is_some() {
                 1
             } else if matches_prefix(&entry.description_lower, &variants[0]) {
@@ -191,7 +194,7 @@ pub fn search(
             };
         }
         if tier >= 0 {
-            let rank = usage_rank.get(&entry.glyph).copied().unwrap_or(i32::MAX);
+            let rank = usage_rank.get(entry.glyph.as_str()).copied().unwrap_or(i32::MAX);
             add_best(&mut best, &entry.glyph, tier, rank, order);
             order += 1;
         }
@@ -212,7 +215,7 @@ pub fn search(
             if entry.token.eq_ignore_ascii_case(&normalized) || entry.name_lower == normalized {
                 tier = 0;
             } else if matches_all(&entry.searchable, &variants) {
-                let rank = usage_rank.get(&entry.token);
+                let rank = usage_rank.get(entry.token.as_str());
                 tier = if rank.is_some() {
                     1
                 } else if matches_prefix(&entry.name_lower, &variants[0]) {
@@ -222,7 +225,7 @@ pub fn search(
                 };
             }
             if tier >= 0 {
-                let rank = usage_rank.get(&entry.token).copied().unwrap_or(i32::MAX);
+                let rank = usage_rank.get(entry.token.as_str()).copied().unwrap_or(i32::MAX);
                 add_best(&mut best, &entry.token, tier, rank, order);
                 order += 1;
             }
@@ -249,7 +252,7 @@ fn matches_prefix(target: &str, variants: &[String]) -> bool {
 }
 
 fn add_best(
-    map: &mut HashMap<String, (i32, i32, i32)>,
+    map: &mut FxHashMap<String, (i32, i32, i32)>,
     glyph: &str,
     tier: i32,
     rank: i32,

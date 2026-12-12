@@ -128,7 +128,7 @@ def check_lexicon_quality(root: Path) -> dict:
             errors.append(f"lexicon/zh-ext/: undeclared category files not in category_lexicons.json: {extra_ext}")
 
     # Verify rules.tsv does not reference retired/missing lexicon files.
-    rules_path = root / "app/src/main/assets/lexicon-corrections/rules.tsv"
+    rules_path = root / "data_sources/lexicon-corrections/rules.tsv"
     if rules_path.is_file():
         for number, line in enumerate(rules_path.read_text(encoding="utf-8-sig").splitlines(), 1):
             if not line.strip() or line.startswith("#"):
@@ -162,13 +162,51 @@ def main():
         ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
     for path in xml_files:
         ET.parse(path)
-    # Every Java native declaration must have a matching Rust JNI export and vice versa.
-    java_bridge = (root / "app/src/main/java/com/example/offlineime/NativeEngine.java").read_text(encoding="utf-8")
+    # Every Java native declaration must have a matching Rust or C++ JNI export and vice versa.
+    java_root = root / "app/src/main/java/com/example/offlineime"
+    java_bridge = (java_root / "NativeEngine.java").read_text(encoding="utf-8")
     rust_bridge = (root / "engine/src/jni_api.rs").read_text(encoding="utf-8")
     declared = set(re.findall(r"static native [\w\[\]]+ (\w+)\(", java_bridge))
     exported = set(re.findall(r"Java_com_example_offlineime_NativeEngine_(\w+)\(", rust_bridge))
     if declared != exported:
         raise ValueError(f"JNI mismatch: java-only={sorted(declared - exported)} rust-only={sorted(exported - declared)}")
+
+    cpp_sources = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((root / "app/src/main/cpp/handwriting").glob("*.cpp"))
+    )
+    cpp_jni_classes = ("NeuralHandwritingModel", "ExtendedHandwritingModel", "OfflineVoiceModel")
+    cpp_declared = set()
+    for cls in cpp_jni_classes:
+        src = (java_root / f"{cls}.java").read_text(encoding="utf-8")
+        for method in re.findall(r"native [\w\[\]]+ (\w+)\(", src):
+            cpp_declared.add(f"{cls}_{method}")
+    cpp_exported = set(re.findall(r"Java_com_example_offlineime_([A-Za-z0-9]+_[A-Za-z0-9]+)\(", cpp_sources))
+    if cpp_declared != cpp_exported:
+        raise ValueError(f"C++ JNI mismatch: java-only={sorted(cpp_declared - cpp_exported)} cpp-only={sorted(cpp_exported - cpp_declared)}")
+
+    # Every Java class declaring native methods must be explicitly kept in proguard-rules.pro.
+    proguard_text = (root / "app/proguard-rules.pro").read_text(encoding="utf-8")
+    native_classes = set()
+    for java_file in sorted(java_root.glob("*.java")):
+        if re.search(r"\bnative\s+[\w\[\]]+\s+\w+\(", java_file.read_text(encoding="utf-8")):
+            native_classes.add(java_file.stem)
+    kept_classes = set(re.findall(r"-keep\s+class\s+com\.example\.offlineime\.(\w+)\s*\{\s*native\s+<methods>;\s*\}", proguard_text))
+    if not native_classes.issubset(kept_classes):
+        raise ValueError(f"Missing proguard native keep rules for: {sorted(native_classes - kept_classes)}")
+
+    # Build-only dictionary inputs must stay in data_sources/, not packaged in app/src/main/assets/.
+    assets_root = root / "app/src/main/assets"
+    forbidden_assets = [
+        "opencc/STCharacters.txt", "opencc/STPhrases.txt", "opencc/TSCharacters.txt", "opencc/TSPhrases.txt",
+        "stroke/sequence-characters.txt", "stroke/ranking-simplified.txt", "stroke/ranking-traditional.txt",
+        "language-model/collocations.tsv", "lexicon-corrections/rules.tsv",
+        "lexicon-corrections/idioms.txt", "lexicon-corrections/organizations.txt",
+    ]
+    leaked_assets = [rel for rel in forbidden_assets if (assets_root / rel).exists()]
+    if leaked_assets:
+        raise ValueError(f"Build-only data files must not be packaged in app/src/main/assets/: {leaked_assets}")
+
     with (root / "engine/Cargo.toml").open("rb") as manifest:
         profile = tomllib.load(manifest).get("profile", {}).get("release", {})
     if profile.get("panic") != "unwind":
@@ -179,6 +217,8 @@ def main():
         "python_syntax_files": len(python_files),
         "xml_files": len(xml_files),
         "jni_methods": len(declared),
+        "cpp_jni_methods": len(cpp_declared),
+        "proguard_native_classes": len(native_classes),
         "rust_release_panic": profile["panic"],
         **lexicon_report,
         "execution": "static-only; no tests",

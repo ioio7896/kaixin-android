@@ -18,11 +18,13 @@ final class CandidateSession implements AutoCloseable {
     OfflineImeService.Mode candidateDisplayMode;
     String candidateDisplayInput = "";
     static final class Frame {
+        final OfflineImeService.Mode mode;
         final String input;
         final boolean doubleInput;
         final List<PinyinDictionary.Entry> entries;
         final long expiresAt;
-        Frame(String input, boolean doubleInput, List<PinyinDictionary.Entry> entries) {
+        Frame(OfflineImeService.Mode mode, String input, boolean doubleInput, List<PinyinDictionary.Entry> entries) {
+            this.mode = mode;
             this.input = input; this.doubleInput = doubleInput; this.entries = entries;
             long earliest = Long.MAX_VALUE;
             for (PinyinDictionary.Entry entry : entries) {

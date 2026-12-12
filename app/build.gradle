@@ -60,7 +60,6 @@ android {
     }
 
     // Map bundled dictionary and NCNN binary model weights directly from the APK without decompression.
-    // Keep the OpenCC and stroke tables available when the native engine is unavailable.
     androidResources {
         noCompress += ["dict", "bin"]
     }
@@ -194,11 +193,11 @@ tasks.register("buildEngineDictionary", Exec) {
     dependsOn("generateEmojiCatalog")
     def output = engineAssets.get().file("engine/kaixin.dict").asFile
     inputs.files(fileTree("../lexicon") { include "**/*.txt" })
-    inputs.files(fileTree("src/main/assets/lexicon-corrections"))
-    inputs.files(fileTree("src/main/assets/opencc") { include "*.txt" })
-    inputs.files(fileTree("src/main/assets/stroke") { include "*.txt" })
+    inputs.files(fileTree("../data_sources/lexicon-corrections"))
+    inputs.files(fileTree("../data_sources/opencc") { include "*.txt" })
+    inputs.files(fileTree("../data_sources/stroke") { include "*.txt" })
     inputs.file("../data_sources/desktop_single_char_readings.txt")
-    inputs.file("src/main/assets/language-model/collocations.tsv")
+    inputs.file("../data_sources/language-model/collocations.tsv")
     inputs.files(engineSources)
     inputs.file(new File(emojiOutput, "catalog.tsv"))
     outputs.file(output)

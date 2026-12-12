@@ -1,4 +1,4 @@
-# 开心输入法原生词库：54677 个高质量常用双字词
+# 开心输入法原生词库：54671 个高质量常用双字词
 # Source: wordfreq 中文词频真序精简版（去除尾部合成频次碎片，采用对数幂律权重映射）+ 常用口语与现代生活双字词补充。
 # 格式：词语<TAB>全拼<TAB>万分制排序分数（1-10000，按分数严格降序；高频真词自然落入热混拼区间）。
 一个	yi ge	10000
@@ -3080,7 +3080,6 @@
 网易	wang yi	7583
 罕见	han jian	7583
 自信	zi xin	7582
-般的	ban de	7582
 蔬菜	shu cai	7581
 街上	jie shang	7581
 车上	che shang	7580
@@ -23763,7 +23762,6 @@
 有否	you fou	2932
 朗德	lang de	2932
 机箱	ji xiang	2931
-杯水	bei shui	2931
 杯葛	bei ge	2931
 桌球	zhuo qiu	2931
 梵高	fan gao	2931
@@ -24196,7 +24194,6 @@
 参事	can shi	2879
 取道	qu dao	2879
 变频	bian pin	2879
-吃个	chi ge	2879
 同窗	tong chuang	2878
 名媛	ming yuan	2878
 后能	hou neng	2878
@@ -54672,9 +54669,6 @@
 变软	bian ruan	3
 古兰	gu lan	3
 只为	zhi wei	3
-只付	zhi fu	2
-可建	ke jian	2
-可长	ke zhang	2
 右旗	you qi	2
 号叫	hao jiao	2
 吃瓜	chi gua	1

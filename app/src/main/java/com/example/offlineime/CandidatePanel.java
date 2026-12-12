@@ -70,7 +70,13 @@ final class CandidatePanel extends ScrollView {
 
     @Override protected void onScrollChanged(int l, int t, int oldL, int oldT) {
         super.onScrollChanged(l, t, oldL, oldT);
-        if (grid != null) grid.viewport(t, getHeight());
+        if (grid != null) {
+            grid.viewport(t, getHeight());
+            if (t > oldT && t + 2 * getHeight() >= grid.getHeight()
+                    && getContext() instanceof OfflineImeService) {
+                ((OfflineImeService) getContext()).requestAllCandidates();
+            }
+        }
     }
     @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w, h, oldW, oldH);

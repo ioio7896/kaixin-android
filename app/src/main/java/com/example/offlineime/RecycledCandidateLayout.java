@@ -19,6 +19,10 @@ final class RecycledCandidateLayout extends ViewGroup {
     private final Binder binder;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint firstPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private float singleHanWidth = -1f;
+    private float singleHanFirstWidth = -1f;
+    private float numberedDigitWidth = -1f;
+    private float numberedSpaceWidth = -1f;
     private final ArrayList<Rect> bounds = new ArrayList<>();
     private final ArrayList<Integer> rowStarts = new ArrayList<>();
     private final SparseArray<TextView> attached = new SparseArray<>();
@@ -70,6 +74,37 @@ final class RecycledCandidateLayout extends ViewGroup {
             viewportTop = top; viewportHeight = height; requestLayout();
         }
     }
+    private static boolean isCommonBmpHan(String word) {
+        if (word.length() != 1) return false;
+        char c = word.charAt(0);
+        return (c >= '\u4E00' && c <= '\u9FFF') || (c >= '\u3400' && c <= '\u4DBF');
+    }
+
+    private float measureCandidateWidth(int index, String word, Paint measure) {
+        float textWidth;
+        if (isCommonBmpHan(word)) {
+            if (index == 0) {
+                if (singleHanFirstWidth < 0f) singleHanFirstWidth = measure.measureText("中");
+                textWidth = singleHanFirstWidth;
+            } else {
+                if (singleHanWidth < 0f) singleHanWidth = measure.measureText("中");
+                textWidth = singleHanWidth;
+            }
+        } else {
+            textWidth = measure.measureText(word);
+        }
+        if (numbered) {
+            if (numberedDigitWidth < 0f) {
+                numberedDigitWidth = paint.measureText("8");
+                numberedSpaceWidth = paint.measureText(" ");
+            }
+            int num = index + 1;
+            int digits = num < 10 ? 1 : num < 100 ? 2 : num < 1000 ? 3 : 4;
+            textWidth += (digits * numberedDigitWidth + numberedSpaceWidth) * CandidateTextStyle.NUMBER_SCALE;
+        }
+        return textWidth;
+    }
+
     private void geometry(int width) {
         if (geometryWidth == width) return;
         geometryWidth = width; bounds.clear(); rowStarts.clear(); rows = 0;
@@ -77,8 +112,7 @@ final class RecycledCandidateLayout extends ViewGroup {
         int left = 0, top = 0, first = 0;
         for (int i = 0; i < words.size(); i++) {
             Paint measure = i == 0 ? firstPaint : paint;
-            float textWidth = measure.measureText(words.get(i));
-            if (numbered) textWidth += measure.measureText((i + 1) + " ") * CandidateTextStyle.NUMBER_SCALE;
+            float textWidth = measureCandidateWidth(i, words.get(i), measure);
             int desired = Math.max(minimumWidth, (int) Math.ceil(textWidth) + horizontalPadding * 2);
             int cellWidth = Math.min(width, desired);
             if (left > 0 && left + cellWidth > width) {

@@ -123,11 +123,15 @@ final class SettingsInputLayoutPage {
                 host.getResources().getStringArray(R.array.settings_pref_space_behavior_options), new String[]{"select", "space"});
         host.rows.addChoice(content, host.getString(R.string.settings_pref_candidate_count), "candidate_count",
                 host.getResources().getStringArray(R.array.settings_pref_candidate_count_options), new String[]{"6", "9", "12", "15"});
+        host.rows.addSwitch(content, host.getString(R.string.settings_pref_editor_undo_commit),
+                host.getString(R.string.settings_pref_editor_undo_commit_detail), "editor_undo_commit", false);
     }
 
     void buildLayoutSection(LinearLayout content) {
         host.addSubheading(content, host.getString(R.string.settings_layout_display));
         host.rows.addSwitch(content, host.getString(R.string.settings_pref_toolbar), "toolbar", true);
+        host.rows.addSwitch(content, host.getString(R.string.settings_pref_key_preview),
+                host.getString(R.string.settings_pref_key_preview_detail), "key_preview", true);
         host.rows.addSwitch(content, host.getString(R.string.settings_pref_show_mode), "show_mode", true);
         host.rows.addSwitch(content, host.getString(R.string.settings_pref_show_composing), "show_composing", true);
         host.rows.addSwitch(content, host.getString(R.string.settings_pref_qwerty_number_row), "qwerty_number_row", false);

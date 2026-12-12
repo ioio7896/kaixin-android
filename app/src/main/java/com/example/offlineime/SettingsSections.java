@@ -38,6 +38,7 @@ enum SettingsSections {
     /** “外观反馈”恢复默认时清除的键。 */
     static final String[] APPEARANCE_KEYS = {
             KeyboardTheme.PREF_SKIN, "dark", "appearance_mode", KeyboardTheme.PREF_KEY_STYLE, "key_weight",
+            KeyboardTheme.PREF_LETTER_COLOR, KeyboardTheme.PREF_FUNCTION_COLOR,
             KeyboardBackgroundStore.PREF_ENABLED, KeyboardBackgroundStore.PREF_DIM, KeyboardBackgroundStore.PREF_REVISION,
             "high_contrast", "one_hand", "one_hand_side", "one_hand_width",
             "split_keyboard", "split_gap", "split_center_panel", "floating", "floating_width", "floating_height",
@@ -64,7 +65,7 @@ enum SettingsSections {
             VoiceSettings.PREF_COMMIT_MODE, VoiceSettings.PREF_SILENCE_TIMEOUT,
             VoiceSettings.PREF_CUSTOM_HOTWORDS,
             "hw_keyboard_enabled", KeyboardPlacement.PREF_HARDWARE_COMPACT, "auto_commit", "space_behavior",
-            "candidate_count"
+            "candidate_count", "editor_undo_commit"
     };
 
     /** “键盘布局”显示选项恢复默认时清除的键（工具栏入口另有独立的恢复按钮）。 */
@@ -79,7 +80,7 @@ enum SettingsSections {
             case DICTIONARY: return new String[]{"learn_words", "learn_long_press", "blocked_words"};
             case CLIPBOARD:
                 return new String[]{"clipboard_enabled", SettingsRepository.CLIPBOARD_AUTO_CAPTURE,
-                        "clipboard_limit", "clipboard_retention_days"};
+                        "clipboard_limit", "clipboard_retention_days", "clipboard_mode", "clipboard_quick", "clipboard_seconds", "clipboard_continuous", "clipboard_promote", "clipboard_categories", "clipboard_time", "clipboard_lock", "clipboard_phone"};
             case PRIVACY: return new String[]{"privacy_mode", "sensitive_filter", "performance_logging"};
             default: return new String[0];
         }

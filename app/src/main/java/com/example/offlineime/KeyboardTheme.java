@@ -14,6 +14,9 @@ import java.util.List;
 public final class KeyboardTheme {
     static final String PREF_SKIN = "theme";
     static final String PREF_KEY_STYLE = "key_style";
+    static final String PREF_LETTER_COLOR = "key_letter_color";
+    static final String PREF_FUNCTION_COLOR = "key_function_color";
+    static final String KEY_COLOR_SKIN = "skin";
     static final String STYLE_SCULPTED = "sculpted";
     static final String STYLE_SOFT_FLAT = "soft_flat";
     static final String STYLE_BORDERLESS = "borderless";
@@ -22,6 +25,48 @@ public final class KeyboardTheme {
     static final int DEFAULT_KEY_WEIGHT = 500;
     static final String SKIN_IOS_WARM = "ios_warm";
     static final String SKIN_MATERIAL_YOU = "material_you";
+
+    static final class KeyColorOption {
+        final String id, label;
+        final int light, dark;
+
+        KeyColorOption(String id, String label, int light, int dark) {
+            this.id = id;
+            this.label = label;
+            this.light = light;
+            this.dark = dark;
+        }
+
+        int color(boolean isDark) {
+            return isDark ? dark : light;
+        }
+    }
+
+    static final List<KeyColorOption> KEY_COLOR_OPTIONS = Collections.unmodifiableList(Arrays.asList(
+            new KeyColorOption(KEY_COLOR_SKIN, "跟随皮肤", 0, 0),
+            new KeyColorOption("pure_white", "纯白", 0xffffffff, 0xff464c58),
+            new KeyColorOption("mist_gray", "柔雾灰", 0xffd8dfe8, 0xff282d37),
+            new KeyColorOption("warm_sand", "暖砂米", 0xffefe4d2, 0xff483d30),
+            new KeyColorOption("ice_blue", "冰雾蓝", 0xffd5e6fc, 0xff273d5c),
+            new KeyColorOption("deep_blue", "深海蓝", 0xff3563a8, 0xff1e4276),
+            new KeyColorOption("mint", "薄荷绿", 0xffd2efe5, 0xff20473d),
+            new KeyColorOption("sage", "青苔绿", 0xffd9e7cf, 0xff2f462d),
+            new KeyColorOption("sakura", "樱花粉", 0xfff8dce5, 0xff542f3e),
+            new KeyColorOption("lavender", "丁香紫", 0xffe6dcf8, 0xff40305a),
+            new KeyColorOption("apricot", "暖杏橙", 0xfff9e1ca, 0xff563a24),
+            new KeyColorOption("graphite", "炭墨灰", 0xff47505d, 0xff171a20)
+    ));
+
+    static KeyColorOption keyColorOption(String id) {
+        for (KeyColorOption option : KEY_COLOR_OPTIONS) {
+            if (option.id.equals(id)) return option;
+        }
+        return KEY_COLOR_OPTIONS.get(0);
+    }
+
+    static KeyColorOption selectedKeyColor(SharedPreferences preferences, String prefKey) {
+        return keyColorOption(preferences.getString(prefKey, KEY_COLOR_SKIN));
+    }
 
     /** Palette order: canvas, letter keys, function keys, accent, text. */
     static final class Skin {
@@ -44,8 +89,8 @@ public final class KeyboardTheme {
 
     static final List<Skin> SKINS = Collections.unmodifiableList(Arrays.asList(
             new Skin(SKIN_IOS_WARM, "温润立体", "iOS / 微信键帽风", STYLE_SCULPTED,
-                    new int[]{0xffe9e5e0, 0xfffffdfa, 0xffd9d3cc, 0xff2465c4, 0xff28252a},
-                    new int[]{0xff211f23, 0xff3c393e, 0xff302d32, 0xff88b7ff, 0xfff8f3ee}),
+                    new int[]{0xffe9e5e0, 0xfffffdfa, 0xffd6cfc7, 0xff2465c4, 0xff28252a},
+                    new int[]{0xff211f23, 0xff434047, 0xff2c292f, 0xff88b7ff, 0xfff8f3ee}),
             new Skin(SKIN_MATERIAL_YOU, "柔和极简",
                     Build.VERSION.SDK_INT >= 31 ? "Material You 动态取色" : "Gboard 柔和极简风",
                     STYLE_SOFT_FLAT,
@@ -151,6 +196,7 @@ public final class KeyboardTheme {
     public final String skinId, keyStyle;
     public final int keyWeight;
     public final boolean hasCustomBackground;
+    public final boolean hasCustomLetterColor, hasCustomFunctionColor;
     public final int customBgDim;
     public final int topDivider, toolbarIcon, keyShadow, keyHighlight, keyBorder;
     public final int accentForeground, accentPressed, accentShadow;
@@ -164,13 +210,16 @@ public final class KeyboardTheme {
     final ColorStateList accentTextColors;
 
     private KeyboardTheme(String skinId, int b, int k, int f, int a, int t, float r, float fs, float g,
-                          boolean dark, String style, int weight, boolean customBg, int bgDim) {
+                          boolean dark, String style, int weight, boolean customBg, int bgDim,
+                          boolean customLetterColor, boolean customFunctionColor) {
         this.skinId = skinId;
         background = b; key = k; function = f; accent = a; text = t;
         radius = r; font = fs; gap = g; isDark = dark;
         keyStyle = normalizeKeyStyle(style);
         keyWeight = normalizeKeyWeight(weight);
         hasCustomBackground = customBg;
+        hasCustomLetterColor = customLetterColor;
+        hasCustomFunctionColor = customFunctionColor;
         customBgDim = bgDim;
 
         topDivider = withAlpha(dark ? 0xffffffff : 0xff000000, dark ? 0x16 : 0x12);
@@ -188,11 +237,12 @@ public final class KeyboardTheme {
 
         keySurface = customBg ? withAlpha(key, dark ? 0xd2 : 0xdc) : key;
         functionSurface = customBg ? withAlpha(function, dark ? 0xc2 : 0xc8) : function;
-        int letterBackground = isBorderless() ? background : key;
-        int controlBackground = isBorderless() ? mix(background, function, dark ? 0.38 : 0.35) : function;
+        int letterBackground = isBorderless() && !customLetterColor ? background : key;
+        int controlBackground = isBorderless() && !customFunctionColor
+                ? mix(background, function, dark ? 0.38 : 0.35) : function;
         keyText = readableText(text, letterBackground);
         functionText = readableText(text, controlBackground);
-        spaceText = readableText(mix(text, letterBackground, 0.28), letterBackground);
+        spaceText = readableText(mix(keyText, letterBackground, 0.24), letterBackground);
 
         candidateHighlight = mix(key, accent, dark ? 0.22 : 0.13);
         candidatePressedBackground = mix(background, accent, dark ? 0.24 : 0.12);
@@ -208,7 +258,7 @@ public final class KeyboardTheme {
 
     public static KeyboardTheme from(Context c, boolean dark) {
         SharedPreferences p = SettingsRepository.preferences(c);
-        return forSkin(c, selectedSkin(p), resolveDark(c), p.getBoolean("high_contrast", false), null, true);
+        return forSkin(c, selectedSkin(p), resolveDark(c), p.getBoolean("high_contrast", false), null, true, true);
     }
 
     static String appearanceMode(SharedPreferences preferences) {
@@ -225,16 +275,30 @@ public final class KeyboardTheme {
     }
 
     static KeyboardTheme forSkinPreview(Context c, Skin skin, boolean dark, String styleOverride) {
-        return forSkin(c, skin, dark, false, styleOverride, false);
+        return forSkin(c, skin, dark, false, styleOverride, false, false);
     }
 
     private static KeyboardTheme forSkin(Context c, Skin selected, boolean dark, boolean highContrast,
-                                         String styleOverride, boolean allowCustomBg) {
+                                         String styleOverride, boolean allowCustomBg, boolean allowCustomKeyColors) {
         SharedPreferences p = SettingsRepository.preferences(c);
-        int[] colors = resolveColors(c, selected, dark);
-        if (highContrast) {
-            colors = dark ? new int[]{0xff000000, 0xff202020, 0xff555555, 0xff8dbbff, 0xffffffff}
-                    : new int[]{0xffffffff, 0xffffffff, 0xffdddddd, 0xff005fcc, 0xff000000};
+        int[] resolved = resolveColors(c, selected, dark);
+        int[] colors = highContrast
+                ? (dark ? new int[]{0xff000000, 0xff202020, 0xff555555, 0xff8dbbff, 0xffffffff}
+                        : new int[]{0xffffffff, 0xffffffff, 0xffdddddd, 0xff005fcc, 0xff000000})
+                : resolved.clone();
+        boolean customLetter = false;
+        boolean customFunction = false;
+        if (allowCustomKeyColors && !highContrast) {
+            KeyColorOption letterOption = selectedKeyColor(p, PREF_LETTER_COLOR);
+            if (!KEY_COLOR_SKIN.equals(letterOption.id)) {
+                colors[1] = letterOption.color(dark);
+                customLetter = true;
+            }
+            KeyColorOption functionOption = selectedKeyColor(p, PREF_FUNCTION_COLOR);
+            if (!KEY_COLOR_SKIN.equals(functionOption.id)) {
+                colors[2] = functionOption.color(dark);
+                customFunction = true;
+            }
         }
         String style = styleOverride != null ? styleOverride : keyStyle(p, selected);
         int weight = SettingsRepository.integer(p, "key_weight", DEFAULT_KEY_WEIGHT);
@@ -244,7 +308,7 @@ public final class KeyboardTheme {
                 SettingsRepository.integer(p, "key_radius", DEFAULT_RADIUS),
                 SettingsRepository.integer(p, "key_font", 20),
                 SettingsRepository.integer(p, "key_gap", DEFAULT_GAP),
-                dark, style, weight, customBg, bgDim);
+                dark, style, weight, customBg, bgDim, customLetter, customFunction);
     }
 
     private static int[] resolveColors(Context c, Skin selected, boolean dark) {
@@ -305,6 +369,10 @@ public final class KeyboardTheme {
 
     int keyForeground(boolean functionKey, boolean spaceKey) {
         return spaceKey ? spaceText : functionKey ? functionText : keyText;
+    }
+
+    int keySecondaryForeground(boolean functionKey, boolean spaceKey) {
+        return withAlpha(keyForeground(functionKey, spaceKey), isDark ? 0x9c : 0x8a);
     }
 
     int emphasizedBackground() {

@@ -16,7 +16,7 @@ import java.util.Map;
  * usage/favourite state with each query.
  */
 final class EmojiSearch {
-    private static EmojiCatalog indexedCatalog;
+    private static boolean indexBuilt;
     private static boolean unavailable;
 
     private EmojiSearch() { }
@@ -46,10 +46,11 @@ final class EmojiSearch {
     }
 
     private static synchronized void ensureIndex(EmojiCatalog catalog) {
-        if (catalog == indexedCatalog) return;
+        if (indexBuilt) return;
         ArrayList<String> items = new ArrayList<>();
         for (EmojiCatalog.Item item : catalog.items()) {
-            items.add(item.glyph + '\t' + item.name + '\t' + item.searchable + '\t' + item.base
+            String searchable = item.searchable == null ? "" : item.searchable;
+            items.add(item.glyph + '\t' + item.name + '\t' + searchable + '\t' + item.base
                     + '\t' + (EmojiCatalog.visible(item.glyph) ? '1' : '0'));
         }
         ArrayList<String> texts = new ArrayList<>();
@@ -62,7 +63,8 @@ final class EmojiSearch {
         }
         if (NativeEngine.emojiIndexBuild(items.toArray(new String[0]),
                 texts.toArray(new String[0]), wechat.toArray(new String[0]))) {
-            indexedCatalog = catalog;
+            indexBuilt = true;
+            catalog.releaseSearchableText();
         }
     }
 

@@ -17,6 +17,28 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
+// Rescore existing dictionary matches only. Never insert fragments.
+fn conversational_bonus(word: &str) -> i32 {
+    match word {
+        "你好" | "谢谢" | "再见" | "晚安" | "早安" | "收到" | "好的" |
+        "没事" | "知道了" | "为什么" | "对不起" | "没关系" | "没问题" | "没办法" |
+        "不客气" | "在干嘛" | "不知道" | "我知道" | "怎么样" | "可以吗" | "怎么办" |
+        "什么样" | "等一下" | "一会儿" | "不要紧" | "辛苦了" | "好了吗" | "有时间" => 100,
+        "订单" | "快递" | "邮箱" | "密码" | "手机" | "微信" | "文件" |
+        "图片" | "视频" | "消息" | "电话" | "电脑" | "地址" | "付款" |
+        "退款" | "照片" | "吃饭" | "睡觉" | "回家" | "上班" | "下班" |
+        "朋友" | "感冒" | "房间" | "高铁" | "地铁" | "打车" | "开会" |
+        "快到了" | "工作日" | "打电话" => 68,
+        "今天" | "明天" | "现在" | "晚上" | "刚才" | "昨天" | "上午" |
+        "下午" | "时间" | "星期" | "怎么" | "什么" | "哪里" | "多少" |
+        "为啥" | "可以" | "知道" | "觉得" | "喜欢" | "希望" | "生活" |
+        "时候" | "最好" | "之后" | "北京" | "广州" | "深圳" |
+        "重庆" | "中国" | "爱你" => 32,
+        "上海" | "工作" => 36,
+        _ => 0,
+    }
+}
+
 pub const TIER_USER: i32 = 0;
 pub const TIER_EXACT_FULL: i32 = 10;
 pub const TIER_EXACT_SHORT: i32 = 20;
@@ -284,12 +306,21 @@ struct CachedWalk {
 
 type CompletedWalks = FxHashMap<(Src, usize), CachedWalk>;
 
+struct CachedSentence {
+    prev2: String,
+    prev: String,
+    revisions: (u64, u64, u64),
+    result: Option<Candidate>,
+}
+
 struct QueryCache {
+    sentence: Mutex<Option<CachedSentence>>,
+    graph_rows: Vec<Vec<Edge<'static>>>,
     mode: i32,
     flags: u32,
     raw: String,
     parts: Option<Vec<Part>>,
-    words_revision: u64,
+    index_revision: u64,
     custom_words_revision: u64,
     hits: Vec<RangeHit>,
     can_reach_tail: Vec<bool>,
@@ -353,7 +384,12 @@ impl Engine {
     }
 
     fn reading_of(&self, seq: &[u16]) -> String {
-        seq.iter().map(|&s| self.dict.syllables.name(s)).collect::<Vec<_>>().join(" ")
+        let mut reading = String::with_capacity(seq.len() * 5);
+        for &id in seq {
+            if !reading.is_empty() { reading.push(' '); }
+            reading.push_str(self.dict.syllables.name(id));
+        }
+        reading
     }
 
     pub fn query(&self, req: &Request) -> Vec<Candidate> {
@@ -532,7 +568,13 @@ impl Engine {
                     }
                     let seq = SylBuf::from_slice(&w.seq);
                     let personal = user.bonus(&w.word, seq.as_slice(), ctx.query_time);
-                    let cost = base_cost(3_000) + base_penalty - personal - ctx.bonus(user, &w.word);
+                    // Legacy snapshots have no selection provenance. Only reduce
+                    // the weight of rare out-of-dictionary rows, never custom or pinned.
+                    let weak = !w.custom && !w.pinned && w.count < 3
+                        && w.count < self.confirmation_threshold(&w.word, &w.seq);
+                    let personal = if weak { personal / 4 } else { personal };
+                    let cost = base_cost(if weak { 600 } else { 3_000 }) + base_penalty
+                        - personal - ctx.bonus(user, &w.word);
                     emit(&w.word, seq, cost, w.pinned);
                 }
             }
@@ -599,6 +641,7 @@ impl Engine {
 
     fn chinese(&self, req: &Request, cancel: &QueryCancellation<'_>) -> Result<(Vec<Candidate>, bool), QueryCancelled> {
         struct RawCandidate<'a> {
+            front: u8,
             word: Cow<'a, str>,
             word_chars: u16,
             seq: SylBuf,
@@ -614,7 +657,13 @@ impl Engine {
         let creation = req.flags & F_CREATION != 0;
         let constrained = req.parts.is_some();
         let opt = self.options(req.flags, numeric);
-        let g = Graph::build(&self.dict.syllables, req.raw, numeric, req.parts.clone(), opt);
+        let cache_flags = req.flags & !F_TRADITIONAL;
+        let prior = if creation { None } else {
+            self.cache.lock().unwrap_or_else(|p| p.into_inner()).as_ref()
+                .filter(|c| c.mode == req.mode && c.flags == cache_flags && c.parts == req.parts).cloned()
+        };
+        let g = Graph::build_incremental(&self.dict.syllables, req.raw, numeric, req.parts.clone(), opt,
+            prior.as_ref().map(|c| (c.raw.as_str(), c.graph_rows.as_slice())));
         let n = g.len;
         if g.start >= n {
             return Ok((Vec::new(), false));
@@ -625,32 +674,38 @@ impl Engine {
         let sentence = !creation && req.flags & F_SENTENCE != 0;
         let names = !creation && req.flags & F_NAMES != 0;
         let complete_nine = numeric && !creation && req.flags & (F_NINE_COMPLETION | F_FULL) == (F_NINE_COMPLETION | F_FULL);
-        // Walks whose start cannot reach the tail never emit completion hits, so T9 completion can reuse QueryCache.
-        let cache_flags = req.flags & !F_TRADITIONAL;
-
-        let previous = if !creation {
-            let guard = self.cache.lock().unwrap_or_else(|p| p.into_inner());
-            guard.as_ref().filter(|cached| {
-                cached.mode == req.mode
-                    && cached.flags == cache_flags
-                    && cached.words_revision == user.words_revision
-                    && cached.custom_words_revision == user.custom_words_revision
-                    && cached.parts == req.parts
-                    && (g.raw == cached.raw || !constrained && g.raw.starts_with(&cached.raw))
-            }).cloned()
-        } else {
-            None
-        };
-        let mut hits: Cow<'_, [RangeHit]> = if let Some(cached) = previous.as_ref().filter(|cached| cached.raw == g.raw) {
-            Cow::Borrowed(&cached.hits)
+        let previous = prior.filter(|cached| {
+            cached.index_revision == user.index_revision
+                && cached.custom_words_revision == user.custom_words_revision
+                && (g.raw == cached.raw || !constrained && g.raw.starts_with(&cached.raw))
+        });
+        enum HitsRef<'a> {
+            Reused(&'a [RangeHit]),
+            NewCache(Arc<QueryCache>),
+            Owned(Vec<RangeHit>),
+        }
+        let hits_storage = if let Some(cached) = previous.as_ref().filter(|cached| cached.raw == g.raw) {
+            HitsRef::Reused(&cached.hits)
         } else {
             let starts = if sentence { g.reachable() } else { vec![g.start] };
-            let mut hits = Vec::new();
+            let mut built_hits = Vec::new();
             let mut completed = (!creation && !constrained).then(CompletedWalks::default);
             self.collect_hits(
-                &g, &user, &starts, names, complete_nine, &mut hits, cancel,
+                &g, &user, &starts, names, complete_nine, &mut built_hits, cancel,
                 previous.as_deref(), &mut completed,
             )?;
+            if numeric && !creation {
+                // Mark early completion hits before storing in QueryCache so pass-2 cache hits stay zero-copy.
+                for hit in &mut built_hits {
+                    cancel.step()?;
+                    if hit.src == Src::Dict && hit.start == g.start && hit.end == n
+                        && (2..=3).contains(&hit.info.full) && hit.info.abbr == 0
+                        && hit.info.prefix == 1 && hit.info.automatic_prefix
+                    {
+                        hit.completion = true;
+                    }
+                }
+            }
             if !creation {
                 // Appending can change syllables near the end, even after skipped apostrophes.
                 let can_reach_tail = if constrained { Vec::new() }
@@ -660,31 +715,29 @@ impl Engine {
                     flags: cache_flags,
                     raw: g.raw.clone(),
                     parts: req.parts.clone(),
-                    words_revision: user.words_revision,
+                    index_revision: user.index_revision,
+                    sentence: Mutex::new(None),
+                    graph_rows: if constrained { Vec::new() } else { g.owned_rows() },
                     custom_words_revision: user.custom_words_revision,
-                    hits: hits.clone(),
+                    hits: built_hits,
                     can_reach_tail,
                     completed: completed.unwrap_or_default(),
                 });
-                let mut guard = self.cache.lock().unwrap_or_else(|p| p.into_inner());
-                cancel.check()?;
-                *guard = Some(next);
-            }
-            Cow::Owned(hits)
-        };
-
-        if numeric && !creation {
-            // After two complete syllables, a partial third or fourth syllable is also an early completion.
-            for hit in hits.to_mut() {
-                cancel.step()?;
-                if hit.src == Src::Dict && hit.start == g.start && hit.end == n
-                    && (2..=3).contains(&hit.info.full) && hit.info.abbr == 0
-                    && hit.info.prefix == 1 && hit.info.automatic_prefix
                 {
-                    hit.completion = true;
+                    let mut guard = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+                    cancel.check()?;
+                    *guard = Some(Arc::clone(&next));
                 }
+                HitsRef::NewCache(next)
+            } else {
+                HitsRef::Owned(built_hits)
             }
-        }
+        };
+        let hits: &[RangeHit] = match &hits_storage {
+            HitsRef::Reused(slice) => slice,
+            HitsRef::NewCache(cache) => &cache.hits,
+            HitsRef::Owned(vec) => vec,
+        };
         let correct_spelling = req.flags & F_SPELLING_CORRECTION != 0;
         let corrections_enabled = !numeric && !constrained && !creation && req.flags & F_FULL != 0
             && (correct_spelling || !req.touch_corrections.is_empty())
@@ -778,6 +831,7 @@ impl Engine {
                     let word_chars = word.chars().count() as u16;
                     by_word.insert(Cow::Borrowed(word), list.len());
                     list.push(RawCandidate {
+                        front: 10,
                         word: Cow::Borrowed(word),
                         word_chars,
                         seq,
@@ -793,11 +847,34 @@ impl Engine {
 
         if sentence {
             let basic_ctx = req.flags & F_BASIC_CONTEXT != 0;
-            if let Some(c) = self.compose(&g, &hits, &user, &ctx, basic_ctx, cancel)? {
+            // The sentence does not depend on the page size. Reuse it for
+            // supplemental ranking only with identical context and score time.
+            let cache = match &hits_storage {
+                HitsRef::Reused(_) => previous.as_deref(),
+                HitsRef::NewCache(c) => Some(c.as_ref()),
+                HitsRef::Owned(_) => None,
+            };
+            let revisions = (user.words_revision, user.context_revision, ctx.query_time);
+            let cached = cache.and_then(|c| {
+                let guard = c.sentence.lock().unwrap_or_else(|p| p.into_inner());
+                guard.as_ref().filter(|s| s.revisions == revisions && s.prev2 == req.prev2
+                    && s.prev == req.prev).map(|s| s.result.clone())
+            });
+            let sentence = if let Some(result) = cached { result } else {
+                let result = self.compose(&g, hits, &user, &ctx, basic_ctx, cancel)?;
+                if let Some(c) = cache {
+                    *c.sentence.lock().unwrap_or_else(|p| p.into_inner()) = Some(CachedSentence {
+                        prev2: req.prev2.into(), prev: req.prev.into(), revisions, result: result.clone(),
+                    });
+                }
+                result
+            };
+            if let Some(c) = sentence {
                 let duplicate = by_word.get(c.word.as_str()).is_some_and(|&i| list[i].consumed == n);
                 if !duplicate && !user.is_blocked(&c.word) {
                     let word_chars = c.word.chars().count() as u16;
                     push_raw(&mut list, &mut by_word, RawCandidate {
+                        front: 10,
                         word: Cow::Owned(c.word),
                         word_chars,
                         seq: SylBuf::empty(),
@@ -820,6 +897,7 @@ impl Engine {
                 }
                 let word_chars = word.chars().count() as u16;
                 push_raw(&mut list, &mut by_word, RawCandidate {
+                    front: 10,
                     word: Cow::Borrowed(word.as_str()),
                     word_chars,
                     seq: SylBuf::empty(),
@@ -837,6 +915,7 @@ impl Engine {
                     cancel.step()?;
                     let word_chars = c.word.chars().count() as u16;
                     push_raw(&mut list, &mut by_word, RawCandidate {
+                        front: 10,
                         word: Cow::Owned(c.word),
                         word_chars,
                         seq: SylBuf::empty(),
@@ -851,7 +930,35 @@ impl Engine {
         }
 
         cancel.check()?;
-        list.sort_by(|a, b| {
+        let shortcuts = opt.abbreviations && !constrained && !creation
+            && (2..=6).contains(&n) && g.start == 0
+            && g.raw.bytes().all(|b| if numeric { (b'2'..=b'9').contains(&b) } else { b.is_ascii_lowercase() });
+        let short = |c: &RawCandidate<'_>| c.tier == TIER_EXACT_SHORT
+            && (2..=3).contains(&c.word_chars) && !c.seq.as_slice().is_empty();
+        if shortcuts && list.iter().any(|c| c.consumed == n && short(c)) {
+            let key = format!("{}{}", if numeric { "#9:" } else { "#26:" }, g.raw);
+            for c in &mut list {
+                cancel.step()?;
+                if c.consumed != n { continue; }
+                if short(c) {
+                    // Preserve sh+j alongside s+h+j. Numeric paths pay a larger
+                    // per-initial cost and need their own compensation.
+                    let compact = match (numeric, n, c.word_chars) {
+                        (true, 2, 2) => 300,
+                        (true, 3, 3) => 540,
+                        (false, 2, 2) => 160,
+                        (false, 3, 3) => 130,
+                        _ => 0,
+                    };
+                    c.cost -= compact + conversational_bonus(&c.word)
+                        + user.shortcut_bonus(&key, &c.word, ctx.query_time);
+                } else if !numeric && n <= 3 && c.tier == TIER_EXACT_FULL && c.word.is_ascii()
+                    && !matches!(g.raw.as_str(), "ai" | "cpu" | "usb" | "pdf" | "app" | "api" | "gps") {
+                    c.cost += 360;
+                }
+            }
+        }
+        let base_rank = |a: &RawCandidate<'_>, b: &RawCandidate<'_>| {
             let fa = a.consumed == n;
             let fb = b.consumed == n;
             fb.cmp(&fa)
@@ -859,7 +966,59 @@ impl Engine {
                 .then(a.cost.cmp(&b.cost))
                 .then(a.word_chars.cmp(&b.word_chars))
                 .then(a.word.cmp(&b.word))
-        });
+        };
+        // Reserve positions before top-k selection. Both fast and supplemental
+        // queries should expose the same leading words, with consumption intact.
+        if shortcuts && !list.is_empty() {
+            let dual = matches!(g.raw.as_str(), "sh" | "ch" | "zh");
+            let ambiguous = n <= 3 && (numeric || exact_single_syllable || dual);
+            let keep = if dual { 1 } else if ambiguous { 2 } else { 3 };
+            // A small ordered prefix plus a single scan avoids sorting large T9 lists twice.
+            if list.len() > keep {
+                list.select_nth_unstable_by(keep, base_rank);
+            }
+            let k = keep.min(list.len());
+            list[..k].sort_unstable_by(base_rank);
+            let pure = list[0].tier == TIER_EXACT_SHORT && list[0].consumed == n
+                && !list[0].seq.as_slice().is_empty();
+            if ambiguous || pure && n >= 3 {
+                for (i, c) in list[..k].iter_mut().enumerate() { c.front = i as u8; }
+                let mut picks: [Option<usize>; 2] = [None, None];
+                for (i, c) in list.iter().enumerate().skip(k) {
+                    cancel.step()?;
+                    let reserve = if ambiguous {
+                        c.consumed == n && c.cost <= 1120
+                    } else {
+                        c.consumed < n && c.cost <= 1100
+                    };
+                    if !short(c) || !reserve { continue; }
+                    if picks[0].is_none_or(|j| base_rank(c, &list[j]).is_lt()) {
+                        picks[1] = picks[0];
+                        picks[0] = Some(i);
+                    } else if picks[1].is_none_or(|j| base_rank(c, &list[j]).is_lt()) {
+                        picks[1] = Some(i);
+                    }
+                }
+                for (slot, i) in picks.into_iter().flatten().enumerate() {
+                    list[i].front = (k + slot) as u8;
+                }
+                // Never displace explicit full-input pins.
+                for c in &mut list {
+                    if c.tier == TIER_USER && c.consumed == n { c.front = 0; }
+                }
+            }
+        }
+        let rank = |a: &RawCandidate<'_>, b: &RawCandidate<'_>| {
+            a.front.cmp(&b.front).then_with(|| base_rank(a,b))
+        };
+        // Preserve the full deduplication set for corrections and exact-syllable quotas.
+        // Otherwise only the visible prefix needs a total order, even for wide T9 ranges.
+        if list.len() > limit && !exact_single_syllable && !corrections_enabled {
+            list.select_nth_unstable_by(limit, rank);
+            list.truncate(limit);
+            may_have_more = true;
+        }
+        list.sort_unstable_by(rank);
         // Prevent high-frequency prefix/abbreviation completions from evicting low-frequency
         // exact single-syllable characters past the candidate limit, while preserving the
         // relative order of all kept candidates.
@@ -868,8 +1027,10 @@ impl Engine {
                 .iter()
                 .filter(|c| c.consumed == n && c.tier <= TIER_EXACT_FULL)
                 .count();
-            let mut non_exact_budget = limit.saturating_sub(exact_count);
-            let mut exact_budget = limit;
+            // On tiny first frames expose the same shortcut slots as the full page.
+            let reserved = list.iter().take(limit).filter(|c| c.front < 10 && short(c)).count();
+            let mut non_exact_budget = limit.saturating_sub(exact_count).max(reserved);
+            let mut exact_budget = limit - non_exact_budget;
             list.retain(|c| {
                 if c.consumed == n && c.tier <= TIER_EXACT_FULL {
                     if exact_budget > 0 {
@@ -1084,6 +1245,17 @@ impl Engine {
             }
             hits_by_start[hit.start].push(hit);
         }
+
+        // Reject spans that cannot lead to a complete sentence. Direct prefix
+        // candidates remain available even if no sentence covers the suffix.
+        let mut viable = vec![false; n + 1];
+        viable[n] = true;
+        for node in (g.start..n).rev() {
+            cancel.step()?;
+            hits_by_start[node].retain(|h| viable[h.end]);
+            viable[node] = !hits_by_start[node].is_empty();
+        }
+        if !viable[g.start] { return Ok(None); }
 
         struct SpanWord<'a> {
             word: &'a str,
@@ -1610,21 +1782,34 @@ impl Engine {
         split_reading(&first).iter().map(|s| self.dict.syllables.id(s)).collect()
     }
 
-    pub fn learn(&self, reading: &str, word: &str, english: bool) -> bool {
-        if word.is_empty() {
-            return false;
+    // Only a lexical entry with the same reading gets immediate credit.
+    fn confirmation_threshold(&self, word: &str, seq: &[u16]) -> u32 {
+        if seq.len() < 2 || self.dict.word_id(word).is_some_and(|id| {
+            self.dict.entry_indices_of_word(id).any(|i| {
+                self.dict.entry_syllables_buf(&self.dict.entry(i)).as_slice() == seq
+            })
+        }) {
+            1
+        } else if seq.len() < 4 {
+            2
+        } else {
+            3
         }
+    }
+
+    pub fn learn(&self, reading: &str, word: &str, english: bool) -> bool {
+        self.record_selection(reading, word, english).is_some()
+    }
+
+    pub(crate) fn record_selection(&self, reading: &str, word: &str, english: bool) -> Option<bool> {
+        if word.is_empty() { return None; }
         if english || word.chars().all(|c| c.is_ascii_alphabetic()) {
             self.user_mut().learn_english(word);
-            return true;
+            return Some(true);
         }
-        match self.resolve_reading(reading, word) {
-            Some(seq) => {
-                self.user_mut().learn(word, seq);
-                true
-            }
-            None => false,
-        }
+        let seq = self.resolve_reading(reading, word)?;
+        let threshold = self.confirmation_threshold(word, &seq);
+        Some(self.user_mut().learn_after(word, seq, threshold))
     }
 }
 
@@ -1794,7 +1979,7 @@ pub(crate) fn custom_words(syl: &Syllables, rows: &[String]) -> (Vec<UserWord>, 
         for reading in chunk[1].split(';').filter(|r| !r.is_empty()) {
             let seq: Option<Vec<u16>> = split_reading(reading).iter().map(|s| syl.id(s)).collect();
             if let Some(seq) = seq.filter(|s| !s.is_empty()) {
-                words.push(UserWord { word: chunk[0].clone(), seq, count: 1, last: 0, pinned, custom: true });
+                words.push(UserWord { word: chunk[0].clone(), seq, count: 1, last: 0, pinned, custom: true, pending: false });
             }
         }
         for alias in chunk[2].split(';').filter(|a| !a.is_empty()) {

@@ -14,6 +14,9 @@ final class SettingsAppearancePage {
     private final SettingsActivity host;
     private LinearLayout skinRow;
     private TextView skinChoice;
+    private LinearLayout letterColorRow, functionColorRow;
+    private View letterColorSwatch, functionColorSwatch;
+    private TextView letterColorValue, functionColorValue;
     private TextView customBgValue;
     private View customBgExtrasGroup;
     private KeyboardSkinPreview skinPreview;
@@ -36,6 +39,7 @@ final class SettingsAppearancePage {
                 host.getResources().getStringArray(R.array.settings_pref_key_style_options),
                 new String[]{KeyboardTheme.STYLE_SCULPTED, KeyboardTheme.STYLE_SOFT_FLAT, KeyboardTheme.STYLE_BORDERLESS},
                 () -> KeyboardTheme.keyStyle(preferences, KeyboardTheme.selectedSkin(preferences)));
+        addKeyZoneColorControls(content);
         addCustomBackgroundControls(content);
         host.rows.addSwitch(content, host.getString(R.string.settings_pref_high_contrast), "high_contrast", false);
         host.rows.addChoice(content, host.getString(R.string.settings_pref_one_hand_side), "one_hand_side",
@@ -58,8 +62,9 @@ final class SettingsAppearancePage {
         host.rows.addNumber(content, host.getString(R.string.settings_pref_floating_height), "floating_height", 200, 560, 300, 10, " dp");
         host.addSubheading(content, host.getString(R.string.settings_appearance_sizing));
         addSizingControls(content);
-        host.rows.addSwitch(content, host.getString(R.string.settings_pref_key_preview), "key_preview", true);
         host.addSubheading(content, host.getString(R.string.settings_appearance_feedback));
+        host.rows.addSwitch(content, host.getString(R.string.settings_pref_key_preview),
+                host.getString(R.string.settings_pref_key_preview_detail), "key_preview", true);
         host.rows.addChoice(content, host.getString(R.string.settings_pref_haptic_strength), "haptic_strength",
                 host.getResources().getStringArray(R.array.settings_pref_haptic_strength_options),
                 new String[]{"off", "light", "standard", "strong"}, "standard");
@@ -77,6 +82,7 @@ final class SettingsAppearancePage {
         skinRow.setContentDescription(host.getString(R.string.settings_label_value,
                 host.getString(R.string.settings_appearance_skin), selected.label));
         if (repaintKeyStyle != null) repaintKeyStyle.run();
+        updateKeyZoneColorUi();
         updateCustomBackgroundUi();
         skinPreview.refresh(key, value);
         if (sizingPreview != null) sizingPreview.refresh(key, value);
@@ -92,12 +98,22 @@ final class SettingsAppearancePage {
         TextView label = host.text(host.getString(R.string.settings_appearance_skin), 15, palette.textPrimary);
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         skinRow.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-        skinChoice = host.text("", 16, palette.textPrimary);
-        skinChoice.setTextSize(14);
-        skinChoice.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        skinChoice.setMaxWidth(host.dp(160));
-        skinChoice.setMinimumHeight(host.dp(UiTokens.MIN_TOUCH));
-        host.bindPalette(skinChoice, () -> skinChoice.setTextColor(host.palette().accent));
+        skinChoice = host.text("", 14, palette.accent);
+        skinChoice.setGravity(Gravity.CENTER);
+        skinChoice.setSingleLine(true);
+        skinChoice.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        skinChoice.setMaxWidth(host.dp(164));
+        skinChoice.setMinimumHeight(host.dp(34));
+        skinChoice.setPadding(host.dp(12), host.dp(6), host.dp(10), host.dp(6));
+        host.bindPalette(skinChoice, () -> {
+            boolean ios = SettingsSkin.isIos(host);
+            boolean dark = UiTokens.isDark(host);
+            UiTokens.Palette p = host.palette();
+            skinChoice.setTextColor(ios ? p.textSecondary : p.accent);
+            skinChoice.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+            skinChoice.setBackground(SettingsUi.capsule(host, ios ? p.surfaceMuted : p.accentSoft,
+                    ios ? p.divider : KeyboardTheme.withAlpha(p.accent, dark ? 0x3a : 0x22), 0.75f));
+        });
         skinChoice.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         skinRow.addView(skinChoice, new LinearLayout.LayoutParams(-2, -2));
         skinRow.setOnClickListener(v -> showSkinPicker());
@@ -137,7 +153,17 @@ final class SettingsAppearancePage {
         pickRow.addView(labels, labelsLp);
 
         customBgValue = host.text("", 14, palette.accent);
-        customBgValue.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        customBgValue.setGravity(Gravity.CENTER);
+        customBgValue.setSingleLine(true);
+        customBgValue.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        customBgValue.setMinimumHeight(host.dp(34));
+        customBgValue.setPadding(host.dp(12), host.dp(6), host.dp(10), host.dp(6));
+        boolean ios = SettingsSkin.isIos(host);
+        boolean dark = UiTokens.isDark(host);
+        customBgValue.setTextColor(ios ? palette.textSecondary : palette.accent);
+        customBgValue.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        customBgValue.setBackground(SettingsUi.capsule(host, ios ? palette.surfaceMuted : palette.accentSoft,
+                ios ? palette.divider : KeyboardTheme.withAlpha(palette.accent, dark ? 0x3a : 0x22), 0.75f));
         customBgValue.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         pickRow.addView(customBgValue, new LinearLayout.LayoutParams(-2, -2));
         pickRow.setBackground(host.pressableRoundRect(Color.TRANSPARENT, palette.surfaceMuted, SettingsUi.CONTROL_RADIUS));
@@ -190,6 +216,158 @@ final class SettingsAppearancePage {
         ((View) customBgValue.getParent()).setContentDescription(host.getString(R.string.settings_label_value,
                 host.getString(R.string.settings_pref_custom_bg), message));
         if (customBgExtrasGroup != null) customBgExtrasGroup.setVisibility(active ? View.VISIBLE : View.GONE);
+    }
+
+    private void addKeyZoneColorControls(LinearLayout parent) {
+        addKeyZoneColorRow(parent, host.getString(R.string.settings_pref_letter_color),
+                KeyboardTheme.PREF_LETTER_COLOR, true);
+        addKeyZoneColorRow(parent, host.getString(R.string.settings_pref_function_color),
+                KeyboardTheme.PREF_FUNCTION_COLOR, false);
+    }
+
+    private void addKeyZoneColorRow(LinearLayout parent, String titleText, String prefKey, boolean letterZone) {
+        UiTokens.Palette palette = host.palette();
+        boolean ios = SettingsSkin.isIos(host);
+        boolean dark = UiTokens.isDark(host);
+        LinearLayout row = new LinearLayout(host);
+        row.setTag("setting-choice");
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(host.dp(SettingsUi.CARD_INSET), host.dp(8), host.dp(SettingsUi.CARD_INSET), host.dp(8));
+        row.setMinimumHeight(host.dp(ios ? 52 : SettingsUi.ROW_MIN_HEIGHT));
+        row.setBackground(host.pressableRoundRect(Color.TRANSPARENT, palette.surfaceMuted, SettingsUi.CONTROL_RADIUS));
+        row.setFocusable(true);
+
+        TextView label = host.text(titleText, UiTokens.BODY_SP, palette.textPrimary);
+        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+
+        LinearLayout chip = new LinearLayout(host);
+        chip.setOrientation(LinearLayout.HORIZONTAL);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setMinimumHeight(host.dp(34));
+        chip.setPadding(host.dp(10), host.dp(5), host.dp(10), host.dp(5));
+        chip.setBackground(SettingsUi.capsule(host, ios ? palette.surfaceMuted : palette.accentSoft,
+                ios ? palette.divider : KeyboardTheme.withAlpha(palette.accent, dark ? 0x3a : 0x22), 0.75f));
+        chip.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+
+        View swatch = new View(host);
+        LinearLayout.LayoutParams swatchParams = new LinearLayout.LayoutParams(host.dp(14), host.dp(14));
+        swatchParams.setMarginEnd(host.dp(7));
+        chip.addView(swatch, swatchParams);
+
+        TextView value = host.text("", 14, ios ? palette.textSecondary : palette.accent);
+        value.setSingleLine(true);
+        value.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        value.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        chip.addView(value, new LinearLayout.LayoutParams(-2, -2));
+
+        LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(-2, -2);
+        chipParams.setMarginStart(host.dp(8));
+        row.addView(chip, chipParams);
+
+        row.setOnClickListener(v -> showKeyZoneColorPicker(row, titleText, prefKey, letterZone));
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+
+        if (letterZone) {
+            letterColorRow = row;
+            letterColorSwatch = swatch;
+            letterColorValue = value;
+        } else {
+            functionColorRow = row;
+            functionColorSwatch = swatch;
+            functionColorValue = value;
+        }
+    }
+
+    private void updateKeyZoneColorUi() {
+        if (letterColorValue == null || functionColorValue == null) return;
+        SharedPreferences preferences = host.preferences();
+        KeyboardTheme activeTheme = KeyboardTheme.from(host, false);
+        updateKeyZoneColorRow(letterColorRow, letterColorSwatch, letterColorValue,
+                host.getString(R.string.settings_pref_letter_color),
+                KeyboardTheme.selectedKeyColor(preferences, KeyboardTheme.PREF_LETTER_COLOR),
+                activeTheme.key);
+        updateKeyZoneColorRow(functionColorRow, functionColorSwatch, functionColorValue,
+                host.getString(R.string.settings_pref_function_color),
+                KeyboardTheme.selectedKeyColor(preferences, KeyboardTheme.PREF_FUNCTION_COLOR),
+                activeTheme.function);
+    }
+
+    private void updateKeyZoneColorRow(LinearLayout row, View swatch, TextView value,
+                                       String label, KeyboardTheme.KeyColorOption option, int effectiveColor) {
+        UiTokens.Palette palette = host.palette();
+        swatch.setBackground(SettingsUi.capsule(host, effectiveColor, palette.divider, 0.85f));
+        value.setText(host.getString(R.string.setting_choice_value, option.label));
+        row.setContentDescription(host.getString(R.string.settings_label_value, label, option.label));
+    }
+
+    private void showKeyZoneColorPicker(View anchor, String title, String prefKey, boolean letterZone) {
+        SharedPreferences preferences = host.preferences();
+        UiTokens.Palette palette = host.palette();
+        boolean dark = KeyboardTheme.resolveDark(host);
+        KeyboardTheme skinDefaults = KeyboardTheme.forSkinPreview(host,
+                KeyboardTheme.selectedSkin(preferences), dark, null);
+        String selectedId = KeyboardTheme.selectedKeyColor(preferences, prefKey).id;
+
+        RoundedCardPopup menu = RoundedCardPopup.settings(host, title).width(340);
+        LinearLayout grid = new LinearLayout(host);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        for (int start = 0; start < KeyboardTheme.KEY_COLOR_OPTIONS.size(); start += 2) {
+            LinearLayout row = new LinearLayout(host);
+            row.setBaselineAligned(false);
+            for (int col = 0; col < 2; col++) {
+                int index = start + col;
+                LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(0, -2, 1);
+                cellParams.setMargins(host.dp(4), host.dp(4), host.dp(4), host.dp(4));
+                if (index >= KeyboardTheme.KEY_COLOR_OPTIONS.size()) {
+                    row.addView(new View(host), cellParams);
+                    continue;
+                }
+                KeyboardTheme.KeyColorOption option = KeyboardTheme.KEY_COLOR_OPTIONS.get(index);
+                boolean checked = option.id.equals(selectedId);
+                int swatchColor = KeyboardTheme.KEY_COLOR_SKIN.equals(option.id)
+                        ? (letterZone ? skinDefaults.key : skinDefaults.function)
+                        : option.color(dark);
+
+                LinearLayout pill = new LinearLayout(host);
+                pill.setOrientation(LinearLayout.HORIZONTAL);
+                pill.setGravity(Gravity.CENTER_VERTICAL);
+                pill.setMinimumHeight(host.dp(UiTokens.MIN_TOUCH));
+                pill.setPadding(host.dp(12), host.dp(8), host.dp(12), host.dp(8));
+                int fill = checked ? palette.accentSoft : palette.surfaceMuted;
+                int stroke = checked ? palette.accent : palette.divider;
+                pill.setBackground(SettingsUi.pressableCapsule(host, fill,
+                        KeyboardTheme.withAlpha(palette.accent, dark ? 0x34 : 0x20),
+                        stroke, checked ? 1.5f : 0.75f));
+
+                View dot = new View(host);
+                dot.setBackground(SettingsUi.capsule(host, swatchColor, palette.divider, 0.9f));
+                LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(host.dp(20), host.dp(20));
+                dotParams.setMarginEnd(host.dp(10));
+                pill.addView(dot, dotParams);
+
+                TextView name = host.text(option.label + (checked ? " ✓" : ""), 14,
+                        checked ? palette.accent : palette.textPrimary);
+                name.setSingleLine(true);
+                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                name.setTypeface(android.graphics.Typeface.create(
+                        checked ? "sans-serif-medium" : "sans-serif", android.graphics.Typeface.NORMAL));
+                name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                pill.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+
+                pill.setSelected(checked);
+                pill.setFocusable(true);
+                pill.setContentDescription(option.label + (checked ? "，已选择" : "，点击使用"));
+                pill.setOnClickListener(v -> {
+                    preferences.edit().putString(prefKey, option.id).apply();
+                    menu.dismiss();
+                });
+                row.addView(pill, cellParams);
+            }
+            grid.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        }
+        menu.content(grid);
+        host.showChoicePopup(anchor, menu);
     }
 
     private void showSkinPicker() {

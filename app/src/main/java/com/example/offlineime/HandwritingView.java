@@ -23,8 +23,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /** Collects ink and keeps handwriting results local to this input session. */
@@ -45,6 +43,7 @@ public final class HandwritingView extends View {
     private final Paint guidePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint guideFramePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint watermarkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint.FontMetrics watermarkMetrics = new Paint.FontMetrics();
     private final float density;
 
     private final List<Path> paths = new ArrayList<>();
@@ -61,8 +60,7 @@ public final class HandwritingView extends View {
     private HandwritingEngine.Result result;
     private boolean continuous;
 
-    private ExecutorService worker;
-    private HandwritingEngine engine;
+    private boolean attached;
     private Future<?> preloadTask;
     private Future<?> recognitionTask;
     private int revision;
@@ -71,7 +69,9 @@ public final class HandwritingView extends View {
     private final Runnable recognizeRunnable = this::recognize;
 
     private Path currentPath;
+    private final Path segmentPath = new Path();
     private List<OfflineHandwritingRecognizer.Point> currentStroke;
+    private boolean currentStrokeCached;
     private float currentStrokeWidthScale = 1f;
     private float lastInkRadius;
     private float lastMoveX, lastMoveY;
@@ -121,7 +121,13 @@ public final class HandwritingView extends View {
         setBackground(card);
         setClipToOutline(true);
         committedDirty = true;
+        currentStrokeCached = false;
         invalidate();
+    }
+
+    void trimMemory() {
+        releaseCommittedCache();
+        currentStrokeCached = false;
     }
 
     private boolean ensureCommittedCache() {
@@ -164,6 +170,18 @@ public final class HandwritingView extends View {
         committedCanvas.restore();
     }
 
+    private void drawIncrementalSegment() {
+        if (!ensureCommittedCache()) {
+            currentStrokeCached = false;
+            return;
+        }
+        committedCanvas.save();
+        committedCanvas.scale(inkScale, inkScale);
+        committedCanvas.drawPath(segmentPath, paint);
+        committedCanvas.restore();
+        currentStrokeCached = true;
+    }
+
     private void releaseCommittedCache() {
         if (committedBitmap != null) {
             committedBitmap.recycle();
@@ -171,12 +189,13 @@ public final class HandwritingView extends View {
         }
         committedCanvas = null;
         committedDirty = true;
+        currentStrokeCached = false;
     }
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (!isTransparentOverlay()) drawGuides(canvas);
-        if (!strokes.isEmpty()) {
+        if (!strokes.isEmpty() || currentStrokeCached) {
             if (ensureCommittedCache()) {
                 canvas.drawBitmap(committedBitmap, 0f, 0f, null);
             } else {
@@ -184,9 +203,10 @@ public final class HandwritingView extends View {
                 canvas.scale(inkScale, inkScale);
                 for (Path path : paths) canvas.drawPath(path, paint);
                 canvas.restore();
+                currentStrokeCached = false;
             }
         }
-        if (currentStroke != null) {
+        if (currentStroke != null && !currentStrokeCached) {
             canvas.save();
             canvas.scale(inkScale, inkScale);
             canvas.drawPath(currentPath, paint);
@@ -227,8 +247,8 @@ public final class HandwritingView extends View {
         }
         if (strokes.isEmpty() && currentStroke == null) {
             String hint = continuous ? "从左向右连写汉字" : "在此书写汉字";
-            Paint.FontMetrics fm = watermarkPaint.getFontMetrics();
-            float y = (h - fm.ascent - fm.descent) * 0.5f;
+            watermarkPaint.getFontMetrics(watermarkMetrics);
+            float y = (h - watermarkMetrics.ascent - watermarkMetrics.descent) * 0.5f;
             canvas.drawText(hint, w * 0.5f, y, watermarkPaint);
         }
     }
@@ -254,6 +274,7 @@ public final class HandwritingView extends View {
         inkScale = Math.min(1f, Math.min(Math.max(1f, width - margin) / right,
                 Math.max(1f, height - margin) / bottom));
         committedDirty = true;
+        currentStrokeCached = false;
     }
 
     private static float stylusWidthScale(MotionEvent event, int pointerIndex) {
@@ -298,6 +319,7 @@ public final class HandwritingView extends View {
                 activePointer = event.getPointerId(0);
                 currentPath = new Path();
                 currentStroke = new ArrayList<>();
+                currentStrokeCached = false;
                 currentStrokeWidthScale = stylusWidthScale(event, 0);
                 lastMoveX = event.getX();
                 lastMoveY = event.getY();
@@ -368,7 +390,8 @@ public final class HandwritingView extends View {
                     }
                     strokes.add(currentStroke);
                     paths.add(currentPath);
-                    drawCommittedStroke(currentPath);
+                    if (!currentStrokeCached) drawCommittedStroke(currentPath);
+                    currentStrokeCached = false;
                     endStroke();
                     scheduleRecognition();
                     if (dot && action == MotionEvent.ACTION_UP) performClick();
@@ -376,6 +399,10 @@ public final class HandwritingView extends View {
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 if (currentStroke != null) {
+                    if (currentStrokeCached) {
+                        committedDirty = true;
+                        currentStrokeCached = false;
+                    }
                     endStroke();
                     scheduleRecognition();
                     if (strokes.isEmpty()) callback.onStatus(idlePrompt());
@@ -398,6 +425,7 @@ public final class HandwritingView extends View {
         x = Math.max(0f, Math.min(getWidth(), x)) / inkScale;
         y = Math.max(0f, Math.min(getHeight(), y)) / inkScale;
         float radius = 2.5f * density * currentStrokeWidthScale / inkScale;
+        segmentPath.rewind();
         if (!currentStroke.isEmpty()) {
             OfflineHandwritingRecognizer.Point last = currentStroke.get(currentStroke.size() - 1);
             float dx = x - last.x, dy = y - last.y;
@@ -406,13 +434,24 @@ public final class HandwritingView extends View {
 
             // Join the two sample widths, then round the end of each segment.
             float nx = -dy / distance, ny = dx / distance;
-            currentPath.moveTo(last.x + nx * lastInkRadius, last.y + ny * lastInkRadius);
-            currentPath.lineTo(last.x - nx * lastInkRadius, last.y - ny * lastInkRadius);
-            currentPath.lineTo(x - nx * radius, y - ny * radius);
-            currentPath.lineTo(x + nx * radius, y + ny * radius);
+            float x1 = last.x + nx * lastInkRadius, y1 = last.y + ny * lastInkRadius;
+            float x2 = last.x - nx * lastInkRadius, y2 = last.y - ny * lastInkRadius;
+            float x3 = x - nx * radius, y3 = y - ny * radius;
+            float x4 = x + nx * radius, y4 = y + ny * radius;
+            currentPath.moveTo(x1, y1);
+            currentPath.lineTo(x2, y2);
+            currentPath.lineTo(x3, y3);
+            currentPath.lineTo(x4, y4);
             currentPath.close();
+            segmentPath.moveTo(x1, y1);
+            segmentPath.lineTo(x2, y2);
+            segmentPath.lineTo(x3, y3);
+            segmentPath.lineTo(x4, y4);
+            segmentPath.close();
         }
         currentPath.addCircle(x, y, radius, Path.Direction.CW);
+        segmentPath.addCircle(x, y, radius, Path.Direction.CW);
+        if (currentStroke.isEmpty() || currentStrokeCached) drawIncrementalSegment();
         lastInkRadius = radius;
         if (currentStroke.size() >= 2048) {
             ArrayList<OfflineHandwritingRecognizer.Point> compact = new ArrayList<>(1024);
@@ -438,7 +477,7 @@ public final class HandwritingView extends View {
 
     private void scheduleRecognition() {
         handler.removeCallbacks(recognizeRunnable);
-        if (worker == null || strokes.isEmpty()) return;
+        if (!attached || strokes.isEmpty()) return;
         int delay = continuous ? 900 : 400;
         try {
             delay = Integer.parseInt(settings.getString(continuous ? "handwriting_line_delay" : "handwriting_delay",
@@ -449,21 +488,18 @@ public final class HandwritingView extends View {
 
     private void recognize() {
         handler.removeCallbacks(recognizeRunnable);
-        if (worker == null || strokes.isEmpty() || currentStroke != null || recognitionRunning) return;
+        if (!attached || strokes.isEmpty() || currentStroke != null || recognitionRunning) return;
         int request = ++revision;
         boolean line = continuous;
         // Completed strokes are immutable. Only the outer list is edited on the UI thread.
         List<List<OfflineHandwritingRecognizer.Point>> snapshot = new ArrayList<>(strokes);
         List<Integer> marks = new ArrayList<>(boundaries);
-        HandwritingEngine recognizer = engine;
         Context context = getContext().getApplicationContext();
         recognitionRunning = true;
         callback.onStatus("正在识别…");
-        recognitionTask = worker.submit(() -> {
-            HandwritingEngine.Result recognized = recognizer.recognize(context, snapshot, line, marks);
-            if (Thread.currentThread().isInterrupted()) return;
+        recognitionTask = HandwritingEngine.submitRecognize(context, snapshot, line, marks, recognized -> {
             handler.post(() -> {
-                if (request != revision || worker == null) return;
+                if (request != revision || !attached) return;
                 recognitionRunning = false;
                 recognitionTask = null;
                 result = recognized;
@@ -484,7 +520,7 @@ public final class HandwritingView extends View {
         if (!hasInk()) return false;
         if (currentStroke != null) return true;
         if (!candidates.isEmpty()) choose(candidates.get(0));
-        else if (result == null && worker != null) {
+        else if (result == null && attached) {
             confirmWhenReady = true;
             recognize();
         } else {
@@ -672,30 +708,24 @@ public final class HandwritingView extends View {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        engine = new HandwritingEngine();
-        worker = Executors.newSingleThreadExecutor();
-        HandwritingEngine recognizer = engine;
-        Context context = getContext().getApplicationContext();
-        preloadTask = worker.submit(() -> recognizer.prepare(context));
+        attached = true;
+        preloadTask = HandwritingEngine.retainAndPrepare(getContext());
         if (result == null) scheduleRecognition();
     }
 
     @Override protected void onDetachedFromWindow() {
+        attached = false;
         cancelRecognition();
         handler.removeCallbacksAndMessages(null);
         currentStroke = null;
         currentPath = null;
         activePointer = -1;
         releaseCommittedCache();
-        if (worker != null) {
+        if (preloadTask != null) {
             preloadTask.cancel(false);
-            // Native inference may still be running. Close the model on its own worker.
-            worker.execute(engine::close);
-            worker.shutdown();
-            worker = null;
-            engine = null;
             preloadTask = null;
         }
+        HandwritingEngine.releaseUser();
         super.onDetachedFromWindow();
     }
 }

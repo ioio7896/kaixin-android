@@ -53,7 +53,7 @@
     <string name="settings_keyboard_mode_nine">9键</string>
     <string name="settings_keyboard_mode_qwerty">拼音</string>
     <string name="about_version_text">开心离线输入法\n版本：%1$s\n所有候选和用户数据均在本机处理。</string>
-    <string name="clipboard_privacy_summary">仅在本机加密保存，打开面板时读取当前文字。密码、隐私模式和敏感内容会跳过。普通记录最多保留 %1$d 条、%2$s，固定内容持续保留。</string>
+    <string name="clipboard_privacy_summary">仅在本机加密保存，默认后台记录，可在设置中更改。密码、隐私模式和敏感内容会跳过。普通记录最多保留 %1$d 条、%2$s，固定内容持续保留。</string>
     <string name="clipboard_retention_forever">永久</string>
     <string name="clipboard_retention_days">%1$d 天</string>
     <string name="clipboard_expiry_pinned">固定保留</string>
@@ -144,6 +144,8 @@
     <string name="settings_pref_auto_commit">自动提交首选词</string>
     <string name="settings_pref_space_behavior">空格键行为</string>
     <string name="settings_pref_candidate_count">候选词数量</string>
+    <string name="settings_pref_editor_undo_commit">记录上屏撤销快照</string>
+    <string name="settings_pref_editor_undo_commit_detail">开启后可在编辑面板撤销选词上屏，可能轻微增加部分输入框延迟；关闭仍保留删除撤销</string>
     <string name="settings_pref_toolbar">显示工具栏</string>
     <string name="settings_pref_show_mode">显示模式文字</string>
     <string name="settings_pref_show_composing">显示拼音组合区</string>
@@ -167,6 +169,8 @@
     <string name="settings_help_fuzzy_pinyin_detail">开启模糊音后，再选择需要混用的音组。至少四个字母的多字词可补充模糊音候选，正常匹配词优先。</string>
     <string name="settings_pref_appearance_mode">明暗模式</string>
     <string name="settings_pref_key_style">键帽风格</string>
+    <string name="settings_pref_letter_color">字母区按键颜色</string>
+    <string name="settings_pref_function_color">功能按键区颜色</string>
     <string name="settings_pref_key_weight">按键字重</string>
     <string name="settings_pref_custom_bg">自定义键盘背景</string>
     <string name="settings_pref_custom_bg_choose">选择本地图片</string>
@@ -186,7 +190,8 @@
     <string name="settings_pref_floating">浮动键盘（可拖动、调节尺寸）</string>
     <string name="settings_pref_floating_width">浮动宽度</string>
     <string name="settings_pref_floating_height">浮动高度</string>
-    <string name="settings_pref_key_preview">按键气泡</string>
+    <string name="settings_pref_key_preview">键入时浮动显示按键</string>
+    <string name="settings_pref_key_preview_detail">按下按钮时在按键上方浮动弹出气泡，关闭后不再浮动显示</string>
     <string name="settings_pref_haptic_strength">按键震动强度</string>
     <string name="settings_pref_sound_volume">按键音量</string>
     <string name="settings_pref_key_height_landscape">横屏统一高度</string>
@@ -196,7 +201,7 @@
     <string name="settings_pref_key_gap">按键间距</string>
     <string name="settings_appearance_keyboard_style">键盘样式</string>
     <string name="settings_appearance_sizing">尺寸与按键</string>
-    <string name="settings_appearance_feedback">声音与震动</string>
+    <string name="settings_appearance_feedback">按键反馈（气泡、震动与声音）</string>
     <string name="settings_appearance_skin">键盘皮肤</string>
     <string name="settings_appearance_skin_summary">配色、字形与间距实时预览；支持系统明暗模式。单手模式保持原字号。</string>
     <string name="settings_help_keyboard_height">输入键盘共用高度，手写可单独切换半屏和全屏。</string>
@@ -211,9 +216,9 @@
     <string name="settings_pref_performance_logging">性能日志</string>
     <string name="settings_pref_performance_logging_detail">仅记录耗时，不记录文本</string>
     <string name="settings_pref_clipboard_enabled">剪贴板历史</string>
-    <string name="settings_pref_clipboard_capture_while_typing">后台自动记录新复制文本</string>
-    <string name="settings_clipboard_auto_capture_summary">默认关闭。开启后可自动保存新复制的文字到本机。</string>
-    <string name="settings_clipboard_auto_capture_prompt">同时开启剪贴板历史时，输入法服务可以在运行期间读取新复制的文字，键盘隐藏时也可能记录。记录加密保存在本机。普通记录默认保留 7 天，固定记录可手动删除。\n\n你可以随时关闭自动记录，或在剪贴板面板清除已有历史。暂不开启仍可正常打字。</string>
+    <string name="clipboard_quick_label">粘贴　%1$s</string>
+    <string name="clipboard_stats">%1$d 条</string>
+    <string name="clipboard_merge_order">按%1$s顺序合并</string>
     <string name="settings_pref_clipboard_limit">普通历史数量</string>
     <string name="settings_pref_clipboard_retention_days">普通历史保留时间</string>
     <string name="settings_dictionary_learning">词库学习</string>
@@ -223,8 +228,8 @@
     <string name="settings_clipboard_history">历史记录</string>
     <string name="settings_clipboard_description">记录说明</string>
     <string name="settings_about_version">版本信息</string>
-    <string name="settings_help_clipboard_history">打开面板可读取当前文字，后台自动记录默认关闭。</string>
-    <string name="settings_help_clipboard_history_detail">开启剪贴板历史后，打开面板时会尝试保存当前文本。确认开启自动记录后，本输入法作为默认输入法且服务运行时，也可记录新复制的纯文本，键盘隐藏时仍可能记录。隐私模式、密码输入和系统敏感标记会阻止保存。单条最多 8192 字、16 KB；固定内容最多 30 条，全部历史最多 256 KB。\n\n快捷短语独立加密保存，不受剪贴板历史开关或清空操作影响。剪贴板页面支持固定分组、搜索、批量选择和删除。清空历史后可在键盘上撤销 10 秒。</string>
+    <string name="settings_help_clipboard_history">打开面板可读取当前文字，默认开启后台自动记录。</string>
+    <string name="settings_help_clipboard_history_detail">开启剪贴板历史后，打开面板时会尝试保存当前文本。默认开启后台自动记录，本输入法作为默认输入法且服务运行时，也可记录新复制的纯文本，键盘隐藏时仍可能记录。隐私模式、密码输入和系统敏感标记会阻止保存。单条最多 32768 个 UTF-16 单元、96 KB；固定最多 100 条，总计 5 MB。\n\n快捷短语独立加密保存，不受剪贴板历史开关或清空操作影响。剪贴板页面支持固定分组、搜索、批量选择和删除。清空历史后可在键盘上撤销 10 秒。</string>
     <string name="voice_permission_explanation">使用语音输入时，开心输入法需要麦克风获取声音并在本机转成文字。原始录音不保存、不上传。暂不开启仍可用键盘打字。</string>
     <string name="voice_permission_continue">继续申请权限</string>
     <string-array name="settings_pref_output_script_options">
@@ -303,16 +308,12 @@
         <item>高</item>
     </string-array>
     <string-array name="settings_pref_clipboard_limit_options">
-        <item>10 条</item>
-        <item>20 条</item>
-        <item>50 条</item>
-        <item>100 条</item>
+        <item>10 条</item><item>20 条</item><item>30 条</item><item>50 条</item>
+        <item>100 条</item><item>200 条</item><item>500 条</item>
     </string-array>
     <string-array name="settings_pref_clipboard_retention_days_options">
-        <item>1 天</item>
-        <item>7 天</item>
-        <item>30 天</item>
-        <item>永久</item>
+        <item>1 小时</item><item>1 天</item><item>3 天</item><item>7 天</item>
+        <item>15 天</item><item>30 天</item><item>永久</item>
     </string-array>
     <string name="settings_pref_tablet_pc_layout">平板 PC 全键盘（数字行+标点）</string>
     <string name="settings_pref_qwerty_number_row">26键显示顶部数字行</string>

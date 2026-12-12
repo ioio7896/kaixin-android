@@ -213,7 +213,7 @@ pub struct Summary {
 /// `root` is the project root (containing lexicon/, data_sources/ and app/).
 pub fn build(root: &Path, out: &Path, emoji_catalog: Option<&Path>) -> Result<Summary, String> {
     let lexicon = root.join("lexicon");
-    let corrections = root.join("app/src/main/assets/lexicon-corrections");
+    let corrections = root.join("data_sources/lexicon-corrections");
     let mut b = Builder {
         rules: Rules::load(&corrections.join("rules.tsv"))?,
         words: HashMap::new(),
@@ -306,7 +306,7 @@ pub fn build(root: &Path, out: &Path, emoji_catalog: Option<&Path>) -> Result<Su
     let syllable_id: HashMap<&str, u16> = names.iter().enumerate().map(|(i, n)| (n.as_str(), i as u16)).collect();
 
     // OpenCC Simplified <-> Traditional mappings.
-    let opencc_dir = root.join("app/src/main/assets/opencc");
+    let opencc_dir = root.join("data_sources/opencc");
     let mut opencc_st_map: HashMap<String, String> = HashMap::new();
     let mut opencc_ts_map: HashMap<String, String> = HashMap::new();
     let load_opencc = |path: &Path, map: &mut HashMap<String, String>| -> Result<(), String> {
@@ -329,7 +329,7 @@ pub fn build(root: &Path, out: &Path, emoji_catalog: Option<&Path>) -> Result<Su
     load_opencc(&opencc_dir.join("TSCharacters.txt"), &mut opencc_ts_map)?;
 
     // Five-stroke index and simplified/traditional frequency rankings.
-    let stroke_dir = root.join("app/src/main/assets/stroke");
+    let stroke_dir = root.join("data_sources/stroke");
     let mut stroke_seq_map: HashMap<String, String> = HashMap::new();
     let stroke_seq_path = stroke_dir.join("sequence-characters.txt");
     if stroke_seq_path.is_file() {
@@ -364,7 +364,7 @@ pub fn build(root: &Path, out: &Path, emoji_catalog: Option<&Path>) -> Result<Su
     let stroke_simp_rank = load_stroke_rank(&stroke_dir.join("ranking-simplified.txt"))?;
     let stroke_trad_rank = load_stroke_rank(&stroke_dir.join("ranking-traditional.txt"))?;
 
-    // String table.
+    // Primary string table: pinyin words and alphabetic codes/targets only (compact mmap locality).
     let mut strings: BTreeSet<&str> = BTreeSet::new();
     for (_, word) in b.words.keys() {
         strings.insert(word);
@@ -373,22 +373,22 @@ pub fn build(root: &Path, out: &Path, emoji_catalog: Option<&Path>) -> Result<Su
         strings.insert(code);
         strings.insert(word);
     }
+    // Auxiliary string table dedicated to OpenCC Simplified <-> Traditional mappings.
+    let mut aux_strings: BTreeSet<&str> = BTreeSet::new();
     for (k, v) in &opencc_st_map {
-        strings.insert(k.as_str());
-        strings.insert(v.as_str());
+        aux_strings.insert(k.as_str());
+        aux_strings.insert(v.as_str());
     }
     for (k, v) in &opencc_ts_map {
-        strings.insert(k.as_str());
-        strings.insert(v.as_str());
+        aux_strings.insert(k.as_str());
+        aux_strings.insert(v.as_str());
     }
-    for (seq, chars) in &stroke_seq_map {
-        strings.insert(seq.as_str());
-        strings.insert(chars.as_str());
-    }
-    let colloc_path = root.join("app/src/main/assets/language-model/collocations.tsv");
+    let colloc_path = root.join("data_sources/language-model/collocations.tsv");
     let colloc_lines = read_lines(&colloc_path)?;
     let strings: Vec<&str> = strings.into_iter().collect();
     let string_id: HashMap<&str, u32> = strings.iter().enumerate().map(|(i, s)| (*s, i as u32)).collect();
+    let aux_strings: Vec<&str> = aux_strings.into_iter().collect();
+    let aux_string_id: HashMap<&str, u32> = aux_strings.iter().enumerate().map(|(i, s)| (*s, i as u32)).collect();
 
     // Entries sorted by syllable sequence, then score descending.
     struct Row { seq: Vec<u16>, word: u32, score: u16, flags: u8 }
@@ -428,22 +428,22 @@ pub fn build(root: &Path, out: &Path, emoji_catalog: Option<&Path>) -> Result<Su
     let opencc_st_max_chars = opencc_st_map.keys().map(|k| k.chars().count()).max().unwrap_or(0) as u32;
     let mut opencc_st: Vec<(u32, u32)> = opencc_st_map
         .iter()
-        .map(|(k, v)| (string_id[k.as_str()], string_id[v.as_str()]))
+        .map(|(k, v)| (aux_string_id[k.as_str()], aux_string_id[v.as_str()]))
         .collect();
     opencc_st.sort_by_key(|&(k, _)| k);
 
     let opencc_ts_max_chars = opencc_ts_map.keys().map(|k| k.chars().count()).max().unwrap_or(0) as u32;
     let mut opencc_ts: Vec<(u32, u32)> = opencc_ts_map
         .iter()
-        .map(|(k, v)| (string_id[k.as_str()], string_id[v.as_str()]))
+        .map(|(k, v)| (aux_string_id[k.as_str()], aux_string_id[v.as_str()]))
         .collect();
     opencc_ts.sort_by_key(|&(k, _)| k);
 
-    let mut stroke_seq: Vec<(u32, u32)> = stroke_seq_map
+    let mut stroke_entries: Vec<(Vec<u8>, &str)> = stroke_seq_map
         .iter()
-        .map(|(seq, chars)| (string_id[seq.as_str()], string_id[chars.as_str()]))
+        .map(|(seq, chars)| (dict::pack_strokes(seq.as_bytes()), chars.as_str()))
         .collect();
-    stroke_seq.sort_by_key(|&(k, _)| k);
+    stroke_entries.sort_by(|a, b| a.0.cmp(&b.0));
 
     // Serialize.
     let mut out_bytes = vec![0u8; HEADER_LEN];
@@ -534,12 +534,50 @@ pub fn build(root: &Path, out: &Path, emoji_catalog: Option<&Path>) -> Result<Su
         out_bytes.extend_from_slice(&v.to_le_bytes());
     }
 
-    header.push((Field::StrokeSeqCount, stroke_seq.len() as u32));
-    header.push((Field::StrokeSeqOff, out_bytes.len() as u32));
-    for (seq, chars) in &stroke_seq {
-        out_bytes.extend_from_slice(&seq.to_le_bytes());
-        out_bytes.extend_from_slice(&chars.to_le_bytes());
+    header.push((Field::StrokeSeqCount, stroke_entries.len() as u32));
+    header.push((Field::StrokeSeqOff, 0));
+    header.push((Field::StrokeSeqOffsetsOff, out_bytes.len() as u32));
+    let mut stroke_seq_offset = 0u32;
+    for (packed, _) in &stroke_entries {
+        out_bytes.extend_from_slice(&stroke_seq_offset.to_le_bytes());
+        stroke_seq_offset += packed.len() as u32;
     }
+    out_bytes.extend_from_slice(&stroke_seq_offset.to_le_bytes());
+    header.push((Field::StrokeSeqBlobOff, out_bytes.len() as u32));
+    header.push((Field::StrokeSeqBlobLen, stroke_seq_offset));
+    for (packed, _) in &stroke_entries {
+        out_bytes.extend_from_slice(packed);
+    }
+    align(&mut out_bytes);
+
+    header.push((Field::StrokeCharsOffsetsOff, out_bytes.len() as u32));
+    let mut stroke_chars_offset = 0u32;
+    for (_, chars) in &stroke_entries {
+        out_bytes.extend_from_slice(&stroke_chars_offset.to_le_bytes());
+        stroke_chars_offset += chars.len() as u32;
+    }
+    out_bytes.extend_from_slice(&stroke_chars_offset.to_le_bytes());
+    header.push((Field::StrokeCharsBlobOff, out_bytes.len() as u32));
+    header.push((Field::StrokeCharsBlobLen, stroke_chars_offset));
+    for (_, chars) in &stroke_entries {
+        out_bytes.extend_from_slice(chars.as_bytes());
+    }
+    align(&mut out_bytes);
+
+    header.push((Field::AuxWordCount, aux_strings.len() as u32));
+    header.push((Field::AuxWordOffsetsOff, out_bytes.len() as u32));
+    let mut aux_offset = 0u32;
+    for s in &aux_strings {
+        out_bytes.extend_from_slice(&aux_offset.to_le_bytes());
+        aux_offset += s.len() as u32;
+    }
+    out_bytes.extend_from_slice(&aux_offset.to_le_bytes());
+    header.push((Field::AuxWordBlobOff, out_bytes.len() as u32));
+    header.push((Field::AuxWordBlobLen, aux_offset));
+    for s in &aux_strings {
+        out_bytes.extend_from_slice(s.as_bytes());
+    }
+    align(&mut out_bytes);
 
     header.push((Field::StrokeSimpRankCount, stroke_simp_rank.len() as u32));
     header.push((Field::StrokeSimpRankOff, out_bytes.len() as u32));

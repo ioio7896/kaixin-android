@@ -33,7 +33,69 @@ final class SecureLocalStore {
     private static final byte[] EMPTY_BYTES = new byte[0];
     private static final ConcurrentHashMap<File, Object> fileLocks = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, SecretKey> keyCache = new ConcurrentHashMap<>();
+    private static final java.util.Set<String> legacyCleaned = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final java.util.Set<String> unreadable = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    // A delta describes all changed blocks relative to ONE full encrypted file.
+    // Keep only hashes, never a second plaintext copy of a personal dictionary.
+    private static final int BLOCK = 512;
+    private static final int MAX_SNAPSHOT = 4 * 1024 * 1024;
+    private static final ConcurrentHashMap<File, Baseline> baselines = new ConcurrentHashMap<>();
+
+    private static final class Baseline {
+        final byte[] nonce;
+        final byte[][] hashes;
+        Baseline(byte[] data, byte[] iv) throws java.security.NoSuchAlgorithmException {
+            nonce = iv;
+            hashes = new byte[(data.length + BLOCK - 1) / BLOCK][];
+            java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+            for (int i = 0; i < hashes.length; i++) {
+                sha.update(data, i * BLOCK, Math.min(BLOCK, data.length - i * BLOCK));
+                hashes[i] = sha.digest();
+            }
+        }
+
+        byte[] changes(byte[] data) throws java.security.NoSuchAlgorithmException {
+            java.nio.ByteBuffer out = java.nio.ByteBuffer.allocate(Math.min(128 * 1024, data.length / 2));
+            out.put(nonce).putInt(data.length);
+            java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+            for (int i = 0, pos = 0; pos < data.length; i++, pos += BLOCK) {
+                int size = Math.min(BLOCK, data.length - pos);
+                if (i < hashes.length) {
+                    sha.update(data, pos, size);
+                    if (java.util.Arrays.equals(hashes[i], sha.digest())) continue;
+                }
+                if (out.remaining() < size + 4) return null;
+                out.putInt(pos).put(data, pos, size);
+            }
+            return java.util.Arrays.copyOf(out.array(), out.position());
+        }
+    }
+
+    private static File deltaFile(File file) { return new File(file.getPath() + ".delta"); }
+
+    private static byte[] restoreChanges(File file, byte[] raw, byte[] base, String alias) throws Exception {
+        File delta = deltaFile(file);
+        if (!delta.exists() && !new File(delta.getPath() + ".bak").exists()) return base;
+        if (raw[0] != FORMAT_VERSION || raw[1] != 12) return base;
+        java.nio.ByteBuffer input = java.nio.ByteBuffer.wrap(
+                decryptPayloadBytes(new AtomicFile(delta).readFully(), alias));
+        byte[] nonce = new byte[12];
+        input.get(nonce);
+        // A crash between full replacement and cleanup may leave an older delta.
+        if (!java.util.Arrays.equals(nonce, java.util.Arrays.copyOfRange(raw, 2, 14))) return base;
+        int length = input.getInt();
+        if (length < 0 || length > MAX_SNAPSHOT) throw new IOException("invalid snapshot size");
+        byte[] restored = java.util.Arrays.copyOf(base, length);
+        while (input.hasRemaining()) {
+            int pos = input.getInt();
+            if (pos < 0 || pos >= length || pos % BLOCK != 0) throw new IOException("invalid block");
+            input.get(restored, pos, Math.min(BLOCK, length - pos));
+        }
+        return restored;
+    }
+
+    static void releaseSnapshotHashes() { baselines.clear(); }
 
     enum ReadStatus { EMPTY, READY, ERROR }
 
@@ -81,7 +143,8 @@ final class SecureLocalStore {
         try {
             if (target.exists() || new File(target.getPath() + ".bak").exists()) {
                 byte[] raw = new AtomicFile(target).readFully();
-                return new BytesReadResult(ReadStatus.READY, decryptPayloadBytes(raw, keyAlias));
+                return new BytesReadResult(ReadStatus.READY,
+                        restoreChanges(target, raw, decryptPayloadBytes(raw, keyAlias), keyAlias));
             }
             SharedPreferences preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE);
             // A pending-only legacy write is retained for explicit recovery, never treated as empty.
@@ -125,12 +188,29 @@ final class SecureLocalStore {
     static boolean writeBytes(Context context, String preferencesName, String keyAlias, byte[] plaintext) {
         File target = storeFile(context, preferencesName);
         synchronized (lockFor(target)) {
-            return writeBytesLocked(context, preferencesName, keyAlias, plaintext == null ? EMPTY_BYTES : plaintext, target);
+            return writeBytesLocked(context, preferencesName, keyAlias, plaintext == null ? EMPTY_BYTES : plaintext, target, false);
+        }
+    }
+
+    static boolean writeSnapshot(Context context, String name, String alias, byte[] data) {
+        File file = storeFile(context, name);
+        synchronized (lockFor(file)) {
+            Baseline base = baselines.get(file);
+            if (base != null && data.length >= 32768 && data.length <= MAX_SNAPSHOT && file.isFile()) {
+                try {
+                    byte[] delta = base.changes(data);
+                    if (delta != null)
+                        return writeBytesLocked(context, name, alias, delta, deltaFile(file), true);
+                } catch (java.security.NoSuchAlgorithmException ignored) {
+                    // A full atomic snapshot remains available without the hash optimization.
+                }
+            }
+            return writeBytesLocked(context, name, alias, data, file, false);
         }
     }
 
     private static boolean writeBytesLocked(Context context, String preferencesName, String keyAlias,
-                                            byte[] plaintext, File target) {
+                                            byte[] plaintext, File target, boolean delta) {
         if (isUnreadable(preferencesName)) return false;
         FileOutputStream stream = null;
         AtomicFile atomicFile = null;
@@ -153,7 +233,7 @@ final class SecureLocalStore {
             atomicFile = new AtomicFile(target);
             stream = atomicFile.startWrite();
             stream.write(payload);
-            stream.getFD().sync();
+            // AtomicFile.finishWrite already performs FileUtils.sync before atomic rename.
             atomicFile.finishWrite(stream);
             stream = null;
             // O(1) commit sanity check after fsync + atomic rename without reading megabytes back from flash.
@@ -161,10 +241,26 @@ final class SecureLocalStore {
                 throw new IOException("incomplete store commit");
             }
 
-            SharedPreferences legacyPreferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE);
-            if (legacyPreferences.contains("blob") || legacyPreferences.contains("blob_pending")) {
-                if (!legacyPreferences.edit().remove("blob").remove("blob_pending").commit()) {
-                    Log.w(TAG, "legacy store cleanup failed");
+            if (!delta) {
+                baselines.remove(target);
+                new AtomicFile(deltaFile(target)).delete();
+                if (iv.length == 12 && plaintext.length >= 32768 && plaintext.length <= MAX_SNAPSHOT
+                        && (PinyinDictionary.WORDS_PREFS.equals(preferencesName)
+                        || PinyinDictionary.CONTEXT_PREFS.equals(preferencesName))) {
+                    try { baselines.put(target, new Baseline(plaintext, iv)); }
+                    catch (java.security.NoSuchAlgorithmException ignored) { }
+                }
+            }
+            if (!legacyCleaned.contains(preferencesName)) {
+                SharedPreferences legacyPreferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE);
+                if (legacyPreferences.contains("blob") || legacyPreferences.contains("blob_pending")) {
+                    if (legacyPreferences.edit().remove("blob").remove("blob_pending").commit()) {
+                        legacyCleaned.add(preferencesName);
+                    } else {
+                        Log.w(TAG, "legacy store cleanup failed");
+                    }
+                } else {
+                    legacyCleaned.add(preferencesName);
                 }
             }
             return true;
@@ -185,9 +281,16 @@ final class SecureLocalStore {
 
     private static boolean clearLocked(Context context, String preferencesName, String keyAlias, File target) {
         keyCache.remove(keyAlias);
+        legacyCleaned.remove(preferencesName);
         // Remove the fallback first so a partial clear cannot expose stale preferences.
         if (!context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE).edit().clear().commit()) return false;
+        legacyCleaned.add(preferencesName);
+        baselines.remove(target);
+        File delta = deltaFile(target);
+        new AtomicFile(delta).delete();
         new AtomicFile(target).delete();
+        if (delta.exists() || new File(delta.getPath() + ".bak").exists()
+                || new File(delta.getPath() + ".new").exists()) return false;
         if (target.exists() || new File(target.getPath() + ".bak").exists()
                 || new File(target.getPath() + ".new").exists()) return false;
         markReadable(preferencesName);
@@ -220,7 +323,7 @@ final class SecureLocalStore {
         return new File(new File(context.getNoBackupFilesDir(), STORE_DIR), safe + ".bin");
     }
 
-    private static SecretKey getOrCreateKey(String alias) throws Exception {
+    static SecretKey getOrCreateKey(String alias) throws Exception {
         SecretKey cached = keyCache.get(alias);
         if (cached != null) return cached;
         KeyStore store = KeyStore.getInstance(ANDROID_KEY_STORE);
@@ -240,7 +343,7 @@ final class SecureLocalStore {
         return key;
     }
 
-    private static SecretKey existingKey(String alias) throws Exception {
+    static SecretKey existingKey(String alias) throws Exception {
         SecretKey cached = keyCache.get(alias);
         if (cached != null) return cached;
         KeyStore store = KeyStore.getInstance(ANDROID_KEY_STORE);

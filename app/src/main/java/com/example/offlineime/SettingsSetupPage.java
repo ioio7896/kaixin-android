@@ -244,21 +244,34 @@ final class SettingsSetupPage {
         pickerSetupAction.setText(state == 2 ? "更换输入法  ›" : "选择输入法  ›");
         styleSetupAction(enableSetupAction, state == 0, true);
         styleSetupAction(pickerSetupAction, state == 1, state > 0);
-        enableStepNumber.setBackground(host.roundRect(palette.accentSoft, 10));
-        pickerStepNumber.setBackground(host.roundRect(state > 0 ? palette.accentSoft : palette.surfaceMuted, 10));
+        enableStepNumber.setBackground(SettingsUi.capsule(host, palette.accentSoft, Color.TRANSPARENT, 0f));
+        pickerStepNumber.setBackground(SettingsUi.capsule(host,
+                state > 0 ? palette.accentSoft : palette.surfaceMuted, Color.TRANSPARENT, 0f));
         enableStepNumber.setTextColor(palette.accent);
         pickerStepNumber.setTextColor(state > 0 ? palette.accent : palette.textSecondary);
-        enableStepState.setTextColor(state > 0 ? palette.accent : palette.textSecondary);
-        pickerStepState.setTextColor(state == 2 ? palette.accent : palette.textSecondary);
+        boolean dark = UiTokens.isDark(host);
+        SettingsUi.styleCapsuleBadge(enableStepState, host,
+                state > 0 ? palette.accentSoft : palette.surfaceMuted,
+                state > 0 ? KeyboardTheme.withAlpha(palette.accent, dark ? 0x44 : 0x26) : palette.divider,
+                state > 0 ? palette.accent : palette.textSecondary, 10, 3);
+        SettingsUi.styleCapsuleBadge(pickerStepState, host,
+                state == 2 ? palette.accentSoft : palette.surfaceMuted,
+                state == 2 ? KeyboardTheme.withAlpha(palette.accent, dark ? 0x44 : 0x26) : palette.divider,
+                state == 2 ? palette.accent : palette.textSecondary, 10, 3);
     }
 
     private void styleSetupAction(TextView action, boolean primary, boolean enabled) {
         UiTokens.Palette palette = host.palette();
+        boolean dark = UiTokens.isDark(host);
         action.setEnabled(enabled);
-        int onAccent = Color.luminance(palette.accent) > 0.179f ? Color.BLACK : Color.WHITE;
+        int onAccent = SettingsUi.contrastingInk(palette.accent);
         action.setTextColor(primary ? onAccent : enabled ? palette.accent : palette.textSecondary);
-        action.setBackground(host.pressableRoundRect(primary ? palette.accent : palette.accentSoft,
-                primary ? host.darken(palette.accent) : palette.surfaceMuted, 12));
+        int fill = primary ? palette.accent : palette.accentSoft;
+        int ripple = primary ? host.darken(palette.accent)
+                : KeyboardTheme.withAlpha(palette.accent, dark ? 0x38 : 0x22);
+        int stroke = primary ? Color.TRANSPARENT
+                : KeyboardTheme.withAlpha(palette.accent, dark ? 0x48 : 0x2c);
+        action.setBackground(SettingsUi.pressableCapsule(host, fill, ripple, stroke, primary ? 0f : 1f));
         action.setAlpha(enabled ? 1f : 0.65f);
     }
 }

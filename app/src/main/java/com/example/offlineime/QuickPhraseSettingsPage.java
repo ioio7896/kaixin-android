@@ -2,7 +2,6 @@ package com.example.offlineime;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.graphics.Color;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -103,13 +102,19 @@ final class QuickPhraseSettingsPage implements AutoCloseable {
         if (primary) {
             SettingsUi.styleActionButton(button, activity, palette, true, false);
         } else {
+            boolean dark = UiTokens.isDark(activity);
+            int tone = danger ? palette.danger : palette.accent;
+            int fill = danger ? palette.dangerSoft : palette.accentSoft;
             button.setAllCaps(false);
-            button.setTextSize(14);
-            button.setTextColor(danger ? palette.danger : palette.accent);
+            button.setTextSize(13);
+            button.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+            button.setTextColor(tone);
             button.setGravity(Gravity.CENTER);
-            button.setPadding(0, 0, 0, 0);
-            button.setBackground(SettingsUi.pressable(activity, Color.TRANSPARENT,
-                    danger ? palette.dangerSoft : palette.accentSoft, SettingsUi.CONTROL_RADIUS));
+            button.setPadding(dp(10), 0, dp(10), 0);
+            button.setBackground(SettingsUi.insetCapsule(activity, fill,
+                    KeyboardTheme.withAlpha(tone, dark ? 0x38 : 0x22),
+                    KeyboardTheme.withAlpha(tone, dark ? 0x44 : 0x26),
+                    0.75f, 3, 7));
             button.setBackgroundTintList(null);
             button.setStateListAnimator(null);
             button.setElevation(0f);

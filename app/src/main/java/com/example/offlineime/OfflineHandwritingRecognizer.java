@@ -23,7 +23,11 @@ final class OfflineHandwritingRecognizer {
     static final int MAX_STROKES = 64;
     private static final double MAX_SCORE = 0.48;
     private static final double ALTERNATIVE_MARGIN = 0.12;
-    private static final List<Template> TEMPLATES = createTemplates();
+
+    /** Lazily initialized only when the native Rust stroke analyzer is unavailable. */
+    private static final class FallbackTemplates {
+        static final List<Template> VALUES = createTemplates();
+    }
 
     private OfflineHandwritingRecognizer() { }
 
@@ -88,17 +92,15 @@ final class OfflineHandwritingRecognizer {
                                   List<String> neuralCandidates) {
         if (strokes == null || strokes.isEmpty() || strokes.size() > MAX_STROKES)
             return Collections.emptyList();
-        ArrayList<String> result = new ArrayList<>(20);
-        boolean traditional = "traditional".equals(context.getSharedPreferences(
-                "settings", Context.MODE_PRIVATE).getString("output_script", "simplified"));
-        for (String value : neuralCandidates) addCandidate(context, result, value, traditional);
+        ArrayList<String> raw = new ArrayList<>(24);
+        for (String value : neuralCandidates) addUnique(raw, value);
         NativeStrokeAnalysis nativeAnalysis = analyzeNative(strokes);
         String strokeSequence;
         if (nativeAnalysis != null) {
-            for (String value : nativeAnalysis.templateMatches) addCandidate(context, result, value, traditional);
+            for (String value : nativeAnalysis.templateMatches) addUnique(raw, value);
             strokeSequence = nativeAnalysis.strokeSeq;
         } else {
-            for (String value : recognize(strokes)) addCandidate(context, result, value, traditional);
+            for (String value : recognize(strokes)) addUnique(raw, value);
             StringBuilder sequence = new StringBuilder(strokes.size());
             for (List<Point> stroke : strokes) {
                 if (Thread.currentThread().isInterrupted()) return Collections.emptyList();
@@ -109,17 +111,27 @@ final class OfflineHandwritingRecognizer {
         for (String value : StrokeInputDictionary.get(context)
                 .suggestCharacters(context, strokeSequence, 16)) {
             if (Thread.currentThread().isInterrupted()) return Collections.emptyList();
-            addCandidate(context, result, value, traditional);
-            if (result.size() >= 20) break;
+            addUnique(raw, value);
+            if (raw.size() >= 24) break;
+        }
+        if (raw.isEmpty()) return Collections.emptyList();
+        boolean traditional = "traditional".equals(context.getSharedPreferences(
+                "settings", Context.MODE_PRIVATE).getString("output_script", "simplified"));
+        String[] inputs = raw.toArray(new String[0]);
+        HanConverter converter = HanConverter.get(context);
+        String[] converted = traditional ? converter.toTraditionalBatch(inputs) : converter.toSimplifiedBatch(inputs);
+        ArrayList<String> result = new ArrayList<>(Math.min(20, inputs.length));
+        for (int i = 0; i < inputs.length && result.size() < 20; i++) {
+            String displayed = converted != null && converted[i] != null ? converted[i] : inputs[i];
+            if (displayed != null && !displayed.isEmpty() && !result.contains(displayed)) result.add(displayed);
         }
         return result;
     }
 
-    private static void addCandidate(Context context, List<String> result, String value, boolean traditional) {
-        if (result.size() >= 20) return;
-        String displayed = traditional ? HanConverter.get(context).toTraditional(value)
-                : HanConverter.get(context).toSimplified(value);
-        if (!result.contains(displayed)) result.add(displayed);
+    private static void addUnique(List<String> target, String value) {
+        if (value != null && !value.isEmpty() && target.size() < 24 && !target.contains(value)) {
+            target.add(value);
+        }
     }
 
     static List<String> recognize(List<? extends List<Point>> strokes) {
@@ -130,7 +142,7 @@ final class OfflineHandwritingRecognizer {
         if (normalized == null) return Collections.emptyList();
 
         ArrayList<ScoredTemplate> matches = new ArrayList<>();
-        for (Template template : TEMPLATES) {
+        for (Template template : FallbackTemplates.VALUES) {
             if (Thread.currentThread().isInterrupted()) return Collections.emptyList();
             if (template.strokes.size() != normalized.size()) continue;
             matches.add(new ScoredTemplate(template.value, score(normalized, template.strokes)));

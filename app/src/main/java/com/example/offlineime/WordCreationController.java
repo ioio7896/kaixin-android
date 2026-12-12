@@ -140,6 +140,7 @@ final class WordCreationController {
         OfflineImeService.Mode mode = host.mode();
         ComposingSessionController composing = host.composing();
         if ((mode != OfflineImeService.Mode.PINYIN && mode != OfflineImeService.Mode.NINE)
+                || selected.matchTier == PinyinDictionary.TIER_COMPOSED
                 || !host.canSaveExplicitWord()) {
             ordinaryWordAssembly.clear();
             return;
@@ -165,7 +166,7 @@ final class WordCreationController {
                             ordinaryWordAssembly.word(), ordinaryWordAssembly.reading(), "", "普通词", false, 0);
                     if (host.learningAllowed()) {
                         host.queueAssembledWordLearning(ordinaryWordAssembly.reading(), ordinaryWordOffer.text);
-                        lastCustomWordNotice = "已学习组合：" + ordinaryWordOffer.text + " · 点击永久保存";
+                        lastCustomWordNotice = "已记录组合：" + ordinaryWordOffer.text + " · 点击永久保存";
                     } else {
                         lastCustomWordNotice = "记住组合：" + ordinaryWordOffer.text + " · 点击保存";
                     }

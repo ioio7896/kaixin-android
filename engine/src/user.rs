@@ -2,7 +2,7 @@
 //! keep encrypting it with the platform keystore.
 //!
 //! Learned words:  `W\t<word>\t<reading>\t<count>\t<last seconds>\t<flags>`
-//!   flags: bit0 pinned, bit1 English.
+//!   flags: bit0 pinned, bit1 English, bit2 pending short-word confirmation.
 //! Context:        `B\t<prev>\t<word>\t<count>\t<last>` and
 //!                 `T\t<prev2>\t<prev>\t<word>\t<count>\t<last>`.
 //! Context snapshots start with a header identifying the seconds-based format.
@@ -29,6 +29,7 @@ pub struct UserWord {
     pub last: u64,
     pub pinned: bool,
     pub custom: bool,
+    pub pending: bool,
 }
 
 #[derive(Default)]
@@ -48,6 +49,9 @@ struct ContextGroup {
 #[derive(Default)]
 pub struct UserModel {
     learned: Vec<UserWord>,
+    // Unconfirmed entries never compete with confirmed words for space.
+    pending: Vec<UserWord>,
+    pub(crate) index_revision: u64,
     learned_at: FxHashMap<String, Vec<(Vec<u16>, usize)>>,
     custom_at: FxHashMap<String, Vec<(Vec<u16>, bool)>>,
     english: BTreeMap<String, (String, u32, u64)>,
@@ -140,7 +144,7 @@ fn read_words_binary(raw: &[u8], mut row: impl FnMut(&str, &str, u32, u64, u8)) 
         let count = read_u32(raw, &mut cursor)?;
         let last = read_u64(raw, &mut cursor)?;
         let flags = read_u8(raw, &mut cursor)?;
-        row(word, reading, count, last, flags & 1);
+        row(word, reading, count, last, flags & 5);
     }
     let english_count = read_u32(raw, &mut cursor)?;
     for _ in 0..english_count {
@@ -190,7 +194,10 @@ pub(crate) fn word_store_text(rows: &[String]) -> String {
 
 impl UserModel {
     fn row(&self, i: usize) -> &UserWord {
-        let (custom, at) = self.index[i];
+        self.row_for_key(self.index[i])
+    }
+
+    fn row_for_key(&self, (custom, at): (bool, usize)) -> &UserWord {
         if custom { &self.custom[at] } else { &self.learned[at] }
     }
 
@@ -209,6 +216,14 @@ impl UserModel {
     }
 
     fn reindex(&mut self) {
+        self.index_revision += 1;
+        // Both legacy text and binary snapshots carry pending rows with flag 4.
+        let pending = &mut self.pending;
+        self.learned.retain(|w| {
+            if w.pending { pending.push(w.clone()); }
+            !w.pending
+        });
+        self.trim_pending();
         let mut index: Vec<(bool, usize)> = (0..self.learned.len())
             .map(|i| (false, i))
             .chain((0..self.custom.len()).map(|i| (true, i)))
@@ -279,35 +294,58 @@ impl UserModel {
         index.get(code).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    pub fn learn(&mut self, word: &str, seq: Vec<u16>) {
+    fn trim_pending(&mut self) {
+        const MAX_PENDING: usize = 512;
+        if self.pending.len() > MAX_PENDING {
+            self.pending.sort_by_key(|w| std::cmp::Reverse(w.last));
+            self.pending.truncate(MAX_PENDING * 3 / 4);
+        }
+    }
+
+    // False means persisted evidence only: no change to query results.
+    pub(crate) fn learn_after(&mut self, word: &str, seq: Vec<u16>, threshold: u32) -> bool {
         self.words_revision += 1;
         let t = now();
         if let Some(readings) = self.learned_at.get(word) {
-            if let Some(&(_, i)) = readings.iter().find(|(s, _)| s.as_slice() == seq.as_slice()) {
+            if let Some(&(_, i)) = readings.iter().find(|(s, _)| s == &seq) {
                 let w = &mut self.learned[i];
                 w.count = w.count.saturating_add(1);
                 w.last = t;
-                return;
+                return true;
             }
         }
+        let mut row = if let Some(i) = self.pending.iter().position(|w| w.word == word && w.seq == seq) {
+            self.pending.swap_remove(i)
+        } else {
+            UserWord { word: word.to_string(), seq, count: 0, last: t, pinned: false, custom: false, pending: false }
+        };
+        row.count = row.count.saturating_add(1);
+        row.last = t;
+        row.pending = row.count < threshold;
+        if row.pending {
+            self.pending.push(row);
+            self.trim_pending();
+            return false;
+        }
+        self.insert_confirmed(row);
+        true
+    }
+
+    fn insert_confirmed(&mut self, row: UserWord) {
+        let t = row.last;
         let new_idx = self.learned.len();
-        self.learned.push(UserWord { word: word.to_string(), seq: seq.clone(), count: 1, last: t, pinned: false, custom: false });
+        let pos = self.index.partition_point(|&key| self.row_for_key(key).seq < row.seq);
+        self.index.insert(pos, (false, new_idx));
+        self.learned_at.entry(row.word.clone()).or_default().push((row.seq.clone(), new_idx));
+        self.learned.push(row);
+        self.index_revision += 1;
         if self.learned.len() > MAX_LEARNED {
-            // Drop the least valuable quarter: rarely and least recently used.
             self.learned.sort_by_cached_key(|w| {
                 std::cmp::Reverse(learned_bonus(w, t) as i64 * 1_000_000 + (w.last / 3600) as i64)
             });
             self.learned.truncate(MAX_LEARNED * 3 / 4);
             self.reindex();
-            return;
         }
-        // Incremental index update: O(log N) search + single insert instead of full reindex.
-        let pos = self.index.partition_point(|&(custom, at)| {
-            let existing = if custom { &self.custom[at].seq } else { &self.learned[at].seq };
-            existing.as_slice() < seq.as_slice()
-        });
-        self.index.insert(pos, (false, new_idx));
-        self.learned_at.entry(word.to_string()).or_default().push((seq, new_idx));
     }
 
     pub fn learn_english(&mut self, word: &str) {
@@ -320,19 +358,29 @@ impl UserModel {
 
     pub fn set_pinned(&mut self, word: &str, pinned: bool) -> bool {
         let mut changed = false;
-        for w in self.learned.iter_mut().filter(|w| w.word == word) {
-            w.pinned = pinned;
-            changed = true;
+        if let Some(readings) = self.learned_at.get(word) {
+            for &(_, i) in readings {
+                self.learned[i].pinned = pinned;
+                changed = true;
+            }
         }
-        if changed {
-            self.words_revision += 1;
+        if pinned {
+            while let Some(i) = self.pending.iter().position(|w| w.word == word) {
+                let mut row = self.pending.swap_remove(i);
+                row.pending = false;
+                row.pinned = true;
+                self.insert_confirmed(row);
+                changed = true;
+            }
         }
+        if changed { self.words_revision += 1; }
         changed
     }
 
     pub fn forget(&mut self, word: &str) -> bool {
-        let before = self.learned.len() + self.english.len();
+        let before = self.learned.len() + self.pending.len() + self.english.len();
         let context_before = self.bigram_count + self.trigram_count;
+        self.pending.retain(|w| w.word != word);
         self.learned.retain(|w| w.word != word);
         self.english.retain(|_, (w, _, _)| w != word);
         self.context.remove(word);
@@ -344,7 +392,7 @@ impl UserModel {
             }
         }
         self.recount_context();
-        let changed = before != self.learned.len() + self.english.len();
+        let changed = before != self.learned.len() + self.pending.len() + self.english.len();
         if changed {
             self.words_revision += 1;
             self.reindex();
@@ -415,6 +463,16 @@ impl UserModel {
             .flat_map(|group| group.trigram.values()).map(FxHashMap::len).sum();
     }
 
+    // Namespace shortcut keys separately from real previous words. Reuse the
+    // encrypted context snapshot, its bounded eviction and deletion policy.
+    pub fn shortcut_bonus(&self, key: &str, word: &str, time: u64) -> i32 {
+        let Some(&(count, last)) = self.context.get(key).and_then(|g| g.bigram.get(word)) else {
+            return 0;
+        };
+        let gain = match count { 0 | 1 => 0, 2 => 75, 3..=5 => 155, _ => 240 };
+        gain >> (time.saturating_sub(last) / 604_800).min(8)
+    }
+
     /// Learned context support for `word` after `prev2 prev`.
     pub fn context_bonus(&self, prev2: &str, prev: &str, word: &str) -> i32 {
         if prev.is_empty() {
@@ -466,6 +524,7 @@ impl UserModel {
     }
 
     pub fn set_blocked(&mut self, words: Vec<String>) {
+        self.index_revision += 1;
         self.blocked.clear();
         self.blocked.extend(words.into_iter().filter(|w| !w.is_empty()));
     }
@@ -484,14 +543,14 @@ impl UserModel {
         self.learned
             .iter()
             .chain(self.custom.iter())
-            .filter(|w| w.word == word)
+            .filter(|w| !w.pending && w.word == word)
             .map(|w| w.seq.iter().map(|&s| syl.name(s)).collect::<Vec<_>>().join(" "))
             .collect()
     }
 
     pub fn export_words(&self, syl: &Syllables) -> String {
         let mut out = String::new();
-        for w in &self.learned {
+        for w in self.learned.iter().chain(&self.pending) {
             let reading: Vec<&str> = w.seq.iter().map(|&s| syl.name(s)).collect();
             out.push_str(&format!(
                 "W\t{}\t{}\t{}\t{}\t{}\n",
@@ -499,7 +558,7 @@ impl UserModel {
                 reading.join(" "),
                 w.count,
                 w.last,
-                if w.pinned { 1 } else { 0 }
+                if w.pinned { 1 } else if w.pending { 4 } else { 0 }
             ));
         }
         for (code, (word, count, last)) in &self.english {
@@ -524,11 +583,11 @@ impl UserModel {
     }
 
     pub fn export_words_binary(&self, syl: &Syllables) -> Vec<u8> {
-        let mut out = Vec::with_capacity(16 + (self.learned.len() + self.english.len()) * 32);
+        let mut out = Vec::with_capacity(16 + (self.learned.len() + self.pending.len() + self.english.len()) * 32);
         out.extend_from_slice(WORDS_BIN_MAGIC);
-        out.extend_from_slice(&(self.learned.len() as u32).to_le_bytes());
+        out.extend_from_slice(&((self.learned.len() + self.pending.len()) as u32).to_le_bytes());
         let mut reading = String::new();
-        for w in &self.learned {
+        for w in self.learned.iter().chain(&self.pending) {
             write_str_u16(&mut out, &w.word);
             reading.clear();
             for (idx, &s) in w.seq.iter().enumerate() {
@@ -540,7 +599,7 @@ impl UserModel {
             write_str_u16(&mut out, &reading);
             out.extend_from_slice(&w.count.to_le_bytes());
             out.extend_from_slice(&w.last.to_le_bytes());
-            out.push(if w.pinned { 1 } else { 0 });
+            out.push(if w.pinned { 1 } else if w.pending { 4 } else { 0 });
         }
         out.extend_from_slice(&(self.english.len() as u32).to_le_bytes());
         for (code, (word, count, last)) in &self.english {
@@ -618,12 +677,14 @@ impl UserModel {
                 count,
                 last,
                 pinned: flags & 1 != 0,
+                pending: flags & 5 == 4,
                 custom: false,
             });
         });
         if parsed.is_none() {
             return false;
         }
+        self.pending.clear();
         self.learned = learned;
         self.english = english;
         true
@@ -671,6 +732,7 @@ impl UserModel {
     /// Replaces learned words and/or context from exported text.
     pub fn import(&mut self, syl: &Syllables, words: Option<&str>, context: Option<&str>) {
         if let Some(text) = words {
+            self.pending.clear();
             self.learned.clear();
             self.english.clear();
             for line in text.lines() {
@@ -693,6 +755,7 @@ impl UserModel {
                     count,
                     last,
                     pinned: flags & 1 != 0,
+                    pending: flags & 5 == 4,
                     custom: false,
                 });
             }
@@ -758,6 +821,7 @@ fn learned_bonus(w: &UserWord, query_time: u64) -> i32 {
     if w.pinned {
         return 3_000;
     }
+    if w.pending { return 0; }
     learned_bonus_values(w.count, w.last, query_time)
 }
 

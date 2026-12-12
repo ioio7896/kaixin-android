@@ -84,14 +84,14 @@ fn compiled_dictionary_round_trips_readings_and_collocations() {
     for file in [
         "lexicon/en/kaixin_mixed_100.txt",
         "data_sources/desktop_single_char_readings.txt",
-        "app/src/main/assets/lexicon-corrections/rules.tsv",
-        "app/src/main/assets/lexicon-corrections/idioms.txt",
-        "app/src/main/assets/lexicon-corrections/organizations.txt",
+        "data_sources/lexicon-corrections/rules.tsv",
+        "data_sources/lexicon-corrections/idioms.txt",
+        "data_sources/lexicon-corrections/organizations.txt",
     ] {
         fixture.write(file, "");
     }
     fixture.write(
-        "app/src/main/assets/language-model/collocations.tsv",
+        "data_sources/language-model/collocations.tsv",
         "你好\t世界\t120\n",
     );
     let output = fixture.0.join("fixture.dict");
@@ -167,10 +167,10 @@ fn compiled_dictionary_includes_supplemental_and_rare_syllable_single_chars() {
     for file in [
         "lexicon/en/kaixin_common_english.txt",
         "lexicon/en/kaixin_mixed_100.txt",
-        "app/src/main/assets/lexicon-corrections/rules.tsv",
-        "app/src/main/assets/lexicon-corrections/idioms.txt",
-        "app/src/main/assets/lexicon-corrections/organizations.txt",
-        "app/src/main/assets/language-model/collocations.tsv",
+        "data_sources/lexicon-corrections/rules.tsv",
+        "data_sources/lexicon-corrections/idioms.txt",
+        "data_sources/lexicon-corrections/organizations.txt",
+        "data_sources/language-model/collocations.tsv",
     ] {
         fixture.write(file, "");
     }
@@ -220,10 +220,10 @@ fn single_syllable_query_never_evicts_low_frequency_exact_chars_under_limit() {
     for file in [
         "lexicon/en/kaixin_common_english.txt",
         "lexicon/en/kaixin_mixed_100.txt",
-        "app/src/main/assets/lexicon-corrections/rules.tsv",
-        "app/src/main/assets/lexicon-corrections/idioms.txt",
-        "app/src/main/assets/lexicon-corrections/organizations.txt",
-        "app/src/main/assets/language-model/collocations.tsv",
+        "data_sources/lexicon-corrections/rules.tsv",
+        "data_sources/lexicon-corrections/idioms.txt",
+        "data_sources/lexicon-corrections/organizations.txt",
+        "data_sources/language-model/collocations.tsv",
     ] {
         fixture.write(file, "");
     }
@@ -267,4 +267,68 @@ fn single_syllable_query_never_evicts_low_frequency_exact_chars_under_limit() {
             found.iter().map(|c| &c.word).collect::<Vec<_>>()
         );
     }
+}
+
+#[test]
+fn short_words_share_the_strip_with_exact_characters_and_learn_per_keyboard() {
+    use kaixin_engine::engine::{F_DOUBLE_INITIALS, F_MIXED_ENGLISH, MODE_NINE};
+    let fixture = Fixture::new();
+    for folder in ["lexicon/zh", "lexicon/zh-ext"] {
+        fs::create_dir_all(fixture.0.join(folder)).unwrap();
+    }
+    for file in [
+        "lexicon/en/kaixin_mixed_100.txt",
+        "data_sources/lexicon-corrections/rules.tsv",
+        "data_sources/lexicon-corrections/idioms.txt",
+        "data_sources/lexicon-corrections/organizations.txt",
+        "data_sources/language-model/collocations.tsv",
+    ] {
+        fixture.write(file, "");
+    }
+    fixture.write("lexicon/core/short.txt", concat!(
+        "你好\tni hao\t9700\n女孩\tnv hai\t9400\n手机\tshou ji\t9800\n",
+        "世界\tshi jie\t9900\n时间\tshi jian\t9900\n上海\tshang hai\t9800\n",
+        "晚安\twan an\t9000\n爱你\tai ni\t8500\n为什么\twei shen me\t9700\n",
+        "我是\two shi\t9900\n",
+    ));
+    fixture.write("lexicon/en/kaixin_common_english.txt", "nh\tnh\t9999\n");
+    fixture.write("data_sources/desktop_single_char_readings.txt",
+        "瓦\twa\t9500\n哇\twa\t9300\n娃\twa\t9000\n安\tan\t9900\n你\tni\t9900\n是\tshi\t9990\n");
+    let output = fixture.0.join("short.dict");
+    compile::build(&fixture.0, &output, None).unwrap();
+    let engine = Engine::new(Backing::Owned(fs::read(output).unwrap())).unwrap();
+    let flags = F_FULL | F_SHORT | F_DOUBLE_INITIALS | F_MIXED_ENGLISH;
+    let query = |mode, raw, flags, limit| engine.query(&Request {
+        mode, raw, parts: None, prev2: "", prev: "", flags, limit, touch_corrections: &[], creation_strokes: "",
+    });
+    for (mode, raw, expected) in [
+        (MODE_PINYIN, "nh", "你好"), (MODE_PINYIN, "wa", "晚安"),
+        (MODE_PINYIN, "an", "爱你"), (MODE_PINYIN, "sh", "上海"),
+        (MODE_NINE, "64", "你好"), (MODE_NINE, "976", "为什么"),
+    ] {
+        let small = query(mode, raw, flags, 3);
+        let full = query(mode, raw, flags, 128);
+        assert!(small.iter().any(|c| c.word == expected), "{raw}: {small:?}");
+        assert!(small.iter().zip(full.iter()).all(|(a,b)| a.word == b.word));
+    }
+    assert_eq!(query(MODE_PINYIN, "nh", flags, 5)[0].word, "你好");
+    assert_eq!(query(MODE_NINE, "64", flags, 5)[0].word, "你");
+    assert!(query(MODE_PINYIN, "wa", F_FULL, 5).iter().all(|c| c.word != "晚安"));
+    let words = query(MODE_PINYIN, "wsm", flags, 5);
+    assert_eq!(words[0].word, "为什么");
+    assert!(words.iter().any(|c| c.word == "我是" && c.consumed == 2));
+    let first = |mode, raw| query(mode, raw, flags, 8)[0].word.clone();
+    let before = first(MODE_NINE, "75");
+    assert_eq!(first(MODE_PINYIN, "sj"), "手机");
+    engine.user_mut().learn_context("", "#26:sj", "世界");
+    assert_eq!(first(MODE_PINYIN, "sj"), "手机");
+    engine.user_mut().learn_context("", "#26:sj", "世界");
+    assert_eq!(first(MODE_PINYIN, "sj"), "世界");
+    assert_eq!(first(MODE_NINE, "75"), before);
+    let mut restored = UserModel::default();
+    restored.import_bytes(&standard_syllables(), None, Some(&engine.user_mut().export_context_binary()));
+    assert_eq!(restored.shortcut_bonus("#26:sj", "世界", 0), 75);
+    assert_eq!(restored.shortcut_bonus("#26:sj", "世界", u64::MAX), 0);
+    assert!(engine.user_mut().forget("世界"));
+    assert_eq!(first(MODE_PINYIN, "sj"), "手机");
 }

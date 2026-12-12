@@ -21,9 +21,6 @@ import android.os.Looper;
 import java.util.List;
 import java.util.Locale;
 import java.util.ArrayList;
-import java.util.regex.Pattern;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /** 最小但完整的离线 IME：所有候选均来自本地词库，不申请联网权限。 */
@@ -103,10 +100,70 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     private ClipboardManager clipboardManager;
     private boolean clipboardListenerRegistered;
     private long lastClipboardTimestamp;
+    private String quickClip;
+    private long quickUntil;
+    private boolean clipWindow, receiverReady;
+    private final Runnable expireClip = () -> { quickClip=null; if (clipWindow) refresh(); };
+    private final Runnable resumeClip = () -> { startClipboardListenerIfNeeded(); if (clipboardShown) refresh(); };
+    private final android.content.BroadcastReceiver clipEvents = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context context,android.content.Intent intent) {
+            String action=intent.getAction();
+            if (android.content.Intent.ACTION_SCREEN_OFF.equals(action) && settingsPreferences.getBoolean("clipboard_lock",true)) {
+                markClipGap(true);
+                stopClipboardListener();
+                return;
+            }
+            if ((android.content.Intent.ACTION_USER_PRESENT.equals(action) ||
+                    android.content.Intent.ACTION_SCREEN_ON.equals(action) && !clipLocked()) && pauseUntil()==Long.MAX_VALUE) pauseClip(0);
+            startClipboardListenerIfNeeded();
+        }
+    };
+    private android.content.SharedPreferences clipState() { return getSharedPreferences("clipboard_capture_state",0); }
+    private long pauseUntil() { return clipState().getLong("pause",0); }
+    boolean clipPaused() { return pauseUntil()>System.currentTimeMillis(); }
+    private void pauseClip(int minutes) {
+        long until=minutes<0?Long.MAX_VALUE:minutes==0?0:System.currentTimeMillis()+minutes*60000L;
+        clipState().edit().putLong("pause",until).apply();
+        markClipGap(minutes!=0);
+        startClipboardListenerIfNeeded();
+        refresh();
+    }
+    private void markClipGap(boolean blocked) {
+        quickClip=null;
+        clipState().edit().putBoolean("gap",blocked).putLong("after",System.currentTimeMillis()).apply();
+    }
+    private String clipMode() {
+        return settingsPreferences.getString("clipboard_mode",
+                settingsPreferences.getBoolean(SettingsRepository.CLIPBOARD_AUTO_CAPTURE,true)?"background":"manual");
+    }
+    private boolean defaultKeyboard() {
+        String name=android.provider.Settings.Secure.getString(getContentResolver(),android.provider.Settings.Secure.DEFAULT_INPUT_METHOD);
+        return name!=null && name.startsWith(getPackageName()+"/");
+    }
+    private boolean clipLocked() {
+        android.app.KeyguardManager lock=getSystemService(android.app.KeyguardManager.class);
+        return settingsPreferences.getBoolean("clipboard_lock",true) && lock!=null && lock.isKeyguardLocked();
+    }
+    String quickPreview() {
+        if (quickClip==null || !canUseClipboard() || clipPaused() || clipLocked() || System.currentTimeMillis()>=quickUntil
+                || !settingsPreferences.getBoolean("clipboard_quick",true)) return null;
+        return quickClip.substring(0,Math.min(80,quickClip.length())).replace('\n',' ');
+    }
+    private void offerClip(String text,long time) {
+        if (!canUseClipboard() || clipPaused() || clipLocked() || !settingsPreferences.getBoolean("clipboard_quick",true)) return;
+        long duration;
+        try { duration=Long.parseLong(settingsPreferences.getString("clipboard_seconds","60"))*1000; }
+        catch (NumberFormatException ignored) { duration=60000; }
+        long now=System.currentTimeMillis();
+        quickUntil=(time>0?Math.min(time,now):now)+duration;
+        if (quickUntil<=now) return;
+        quickClip=text;
+        mainHandler.removeCallbacks(expireClip);
+        mainHandler.postDelayed(expireClip,quickUntil-now);
+        if (clipWindow && !clipboardShown) refresh();
+    }
     private final ClipboardManager.OnPrimaryClipChangedListener clipboardChangedListener =
             this::captureClipboardWhileActive;
-    private static final Pattern LABELED_ONE_TIME_CODE = Pattern.compile(
-            "(?i)(验证码|动态码|校验码|一次性密码|otp|one[- ]?time code).{0,16}\\b\\d{4,8}\\b");
     private boolean handwritingShown, handwritingFullscreen;
     private static final long VOICE_DRAFT_TTL_MS = 180_000L;
     private boolean voiceShown, voiceFinishing, voicePaused, voiceHoldMode;
@@ -136,6 +193,9 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             wordCreationController.clearAllUserData();
             if (dictionary != null) dictionary.discardClearedUserData();
             reloadBlockedWordsCache();
+            markClipGap(false);
+            filteredSource=null; filteredClips=java.util.Collections.emptyList();
+            clipboardClearBackup=null; clipboardSelection.clear();
             if (clipboardHistory != null) clipboardHistory.resumeAfterGlobalClear();
             ClipboardManager manager = getClipboardManager();
             ClipDescription currentClip = manager == null ? null : manager.getPrimaryClipDescription();
@@ -152,12 +212,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             refresh();
         }
     };
-    private ExecutorService loaderExecutor;
     private Future<?> loaderTask;
-    private Future<?> prewarmTask;
-    private Future<?> contextPrewarmTask;
-    private boolean prewarmScheduled;
-    private boolean prewarmFinished;
     private ClipboardController clipboardHistory;
     private QuickPhraseRepository quickPhrases;
     private final Runnable quickPhraseObserver = this::onQuickPhrasesChanged;
@@ -226,18 +281,27 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     OrderedKeyInput keyInputOrder() { return keyInputOrder; }
     private KeyPreview keyPreview;
     KeyPreview keyPreview() {
-        if (settingsPreferences != null && !settingsPreferences.getBoolean("key_preview", true)) return null;
+        if (!keyPreviewEnabled) return null;
         if (keyPreview == null) keyPreview = new KeyPreview(this);
         return keyPreview;
     }
     String candidateInputVersion() { return currentCandidateKey(); }
+    long settingsRevision() { return settingsRevision; }
     private long settingsRevision;
+    private long configurationRevision;
     private android.content.SharedPreferences settingsPreferences;
-    private boolean privacyMode;
+    private volatile boolean privacyMode;
     private volatile boolean outputTraditional;
     private volatile boolean emojiCandidatesEnabled = true;
     private volatile boolean spellingCorrectionEnabled;
     private volatile boolean touchCorrectionEnabled = true;
+    private volatile boolean keyPreviewEnabled = true;
+    private volatile boolean editorUndoCommitEnabled;
+    private volatile boolean learnWordsEnabled = true;
+    private volatile boolean nextWordPredictionEnabled = true;
+    private volatile boolean pairedPunctuationEnabled = true;
+    private volatile boolean clipboardEnabled = true;
+    private volatile boolean spaceBehaviorAppendSpace;
     private volatile java.util.Set<String> blockedWords = java.util.Collections.emptySet();
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener settingsListener = (preferences, name) -> {
         refreshCachedPreferences();
@@ -258,9 +322,24 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             if (clipboardHistory != null) clipboardHistory.releaseMemory(); previousCommittedWord = previousPreviousCommittedWord = "";
             lastChineseCommitAt = 0; stopClipboardListener();
         }
-        if ("clipboard_enabled".equals(name) || SettingsRepository.CLIPBOARD_AUTO_CAPTURE.equals(name)
+        if ("clipboard_categories".equals(name)) clipboardFilter="all";
+        if (name == null || name.startsWith("clipboard_") || "sensitive_filter".equals(name)
                 || "privacy_mode".equals(name)) {
             stopClipboardListener();
+            filteredSource=null;
+            quickClip=null;
+            if (!clipboardEnabled || privacyMode) {
+                markClipGap(true);
+                if (clipboardHistory!=null && !"privacy_mode".equals(name)) clipboardHistory.releaseMemory();
+                clipboardShown=false;
+                clipboardSelection.clear();
+                clipboardClearBackup=null;
+                clipboardSearchQuery="";
+                filteredClips=java.util.Collections.emptyList();
+            }
+            if (clipboardHistory!=null && clipboardEnabled && !privacyMode
+                    && (clipboardShown || "clipboard_retention_days".equals(name) || "clipboard_limit".equals(name)))
+                clipboardHistory.retryLoad();
             mainHandler.post(this::startClipboardListenerIfNeeded);
         }
         if ("learn_words".equals(name) && !preferences.getBoolean("learn_words", true)) {
@@ -276,10 +355,18 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     private void refreshCachedPreferences() {
         if (settingsPreferences == null) return;
+        privacyMode = settingsPreferences.getBoolean("privacy_mode", false);
         outputTraditional = "traditional".equals(settingsPreferences.getString("output_script", "simplified"));
         emojiCandidatesEnabled = settingsPreferences.getBoolean("emoji_candidates", true);
         spellingCorrectionEnabled = settingsPreferences.getBoolean("spelling_correction", false);
         touchCorrectionEnabled = settingsPreferences.getBoolean("touch_correction", true);
+        keyPreviewEnabled = settingsPreferences.getBoolean("key_preview", true);
+        editorUndoCommitEnabled = settingsPreferences.getBoolean("editor_undo_commit", false);
+        learnWordsEnabled = settingsPreferences.getBoolean("learn_words", true);
+        nextWordPredictionEnabled = settingsPreferences.getBoolean("next_word_prediction", true);
+        pairedPunctuationEnabled = settingsPreferences.getBoolean("paired_punctuation", true);
+        clipboardEnabled = settingsPreferences.getBoolean("clipboard_enabled", true);
+        spaceBehaviorAppendSpace = "space".equals(settingsPreferences.getString("space_behavior", "select"));
     }
 
     private void reloadBlockedWordsCache() {
@@ -355,7 +442,49 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         return composingSession.pathQuery(mode, isShuangpin());
     }
     private boolean candidateExpanded;
-    private String deferredCommitKey = "", deferredCommitAction = "";
+    private String extendedCandidateKey = "";
+    private String allCandidatesKey = "";
+
+    // A scroll or explicit expansion can upgrade an in-flight preview without
+    // changing the input version carried by already selectable entries.
+    void requestAllCandidates() {
+        String key = currentCandidateKey();
+        if (key.equals(allCandidatesKey) || composingSession.isEmpty() || mode != Mode.PINYIN
+                || isChoosingWordParts()) return;
+        allCandidatesKey = key;
+        extendedCandidateKey = "";
+        requestMoreCandidates();
+    }
+
+    void requestMoreCandidates() {
+        if (composingSession.isEmpty() || isChoosingWordParts()
+                || mode != Mode.PINYIN && mode != Mode.NINE) return;
+        String key = currentCandidateKey();
+        if (key.equals(extendedCandidateKey)) return;
+        extendedCandidateKey = key;
+        candidateSession.candidatePendingKey = candidateSession.candidateCompleteKey = "";
+        candidates();
+    }
+    private String deferredCommitKey = "";
+    private Runnable deferredCommit;
+    private String activeKey;
+    private final java.util.ArrayDeque<Runnable> followingKeys = new java.util.ArrayDeque<>();
+
+    private void resetCommitQueue() {
+        deferredCommitKey = "";
+        deferredCommit = null;
+        followingKeys.clear();
+    }
+
+    private void resumeCommit(String key) {
+        if (deferredCommit == null || !key.equals(deferredCommitKey)) return;
+        Runnable commit = deferredCommit;
+        deferredCommit = null;
+        deferredCommitKey = "";
+        commit.run();
+        refresh();
+        while (deferredCommit == null && !followingKeys.isEmpty()) followingKeys.removeFirst().run();
+    }
     private long contextRevision;
     private int candidatePage;
 
@@ -373,23 +502,21 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         clipboardHistory = new ClipboardController(this, () -> { if (!destroyed && clipboardShown) refresh(); }, this::toastWord);
         lastClipboardTimestamp = getSharedPreferences("clipboard_capture_state", MODE_PRIVATE)
                 .getLong("last_timestamp", 0);
+        android.content.IntentFilter events=new android.content.IntentFilter(android.content.Intent.ACTION_USER_PRESENT);
+        events.addAction(android.content.Intent.ACTION_SCREEN_OFF);
+        events.addAction(android.content.Intent.ACTION_SCREEN_ON);
+        events.addAction(android.content.Intent.ACTION_INPUT_METHOD_CHANGED);
+        if (android.os.Build.VERSION.SDK_INT>=33) registerReceiver(clipEvents,events,Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(clipEvents,events);
+        receiverReady=true;
         startClipboardListenerIfNeeded();
         quickPhrases = QuickPhraseRepository.get(this);
         quickPhrases.observe(quickPhraseObserver);
-        loaderExecutor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(() -> {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-                r.run();
-            }, "offline-lexicon-loader");
-            t.setDaemon(true);
-            return t;
-        });
         candidateSession.queries = new CandidateQueryCoordinator();
         candidateSession.queries.setNativeCanceler(() -> dictionary == null ? 0L : dictionary.cancelQueries());
         contextRevision = settingsPreferences.getLong("context_revision", 0);
         // A replacement service must load its personal data after the previous service saves it.
         loaderTask = CustomWordStore.IO.submit(() -> dictionary.load(() -> mainHandler.post(this::onDictionaryReady)));
-        loaderExecutor.execute(() -> EmojiCatalog.get(this).prewarm());
         registerUserDataReceiver();
         logImeLifecycle("service_created");
     }
@@ -419,10 +546,16 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            SecureLocalStore.releaseSnapshotHashes();
             ByteBudgetCache.trimMemory(level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
                     || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
+            filteredSource=null;
+            filteredClips=java.util.Collections.emptyList();
             if (clipboardHistory != null) clipboardHistory.releaseMemory();
             if (voiceInput != null) voiceInput.trimMemory();
+            HandwritingEngine.trimMemory();
+            if (keyboardView != null) keyboardView.trimMemory(handwritingShown);
+            if (!emojiShown) EmojiCatalog.releaseMemory();
             KeyboardBackgroundStore.trimMemory();
         }
     }
@@ -452,13 +585,25 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     @Override public void onWindowShown() {
         super.onWindowShown();
+        clipWindow=true;
+        if (!composingSession.isEmpty()) refresh();
         syncImeNavigationBar();
         startClipboardListenerIfNeeded();
+        if (clipboardListenerRegistered && "background".equals(clipMode())) captureCurrentClipboard(false,false);
+        if (quickClip!=null) refresh();
         logImeLifecycle("window_shown");
     }
 
     @Override public void onWindowHidden() {
+        clipWindow=false;
+        if ("foreground".equals(clipMode())) stopClipboardListener();
         stopVoiceInput();
+        if (voiceInput != null) voiceInput.scheduleQuickRelease();
+        HandwritingEngine.scheduleQuickRelease();
+        flushPersonalDataSave();
+        cancelCandidateWork();
+        candidateSession.candidatePendingKey = "";
+        resetCommitQueue();
         keyInputOrder.cancelAll();
         if (keyboardView != null) keyboardView.cancelKeyTouches();
         HandwritingView pad = handwritingInput();
@@ -480,6 +625,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     @Override public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        configurationRevision++;
         if (!KeyboardPlacement.hardwareKeyboardConnected(this)) hardwareSoftExpanded = false;
         if (keyboardView != null) {
             keyboardView.setDark(isDarkMode());
@@ -550,6 +696,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             customImeWindowLayout = false;
         }
         syncImeNavigationBar();
+        keyboardView.repositionComposingOverlay();
     }
 
     @SuppressWarnings("deprecation")
@@ -597,6 +744,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         params.x = Math.max(0, Math.min(maxX, params.x + Math.round(dx)));
         params.y = Math.max(0, Math.min(maxY, params.y - Math.round(dy)));
         window.setAttributes(params);
+        if (keyboardView != null) keyboardView.repositionComposingOverlay();
         if (save) {
             int yDp = Math.round(params.y / density);
             if (yDp <= 6 && dy > 0) {
@@ -708,6 +856,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             super.onStartInput(info, true); editorSession.info = info; return;
         }
         selectionEdit.clearUndo();
+        resetCommitQueue();
         keyInputOrder.cancelAll();
         if (keyboardView != null) keyboardView.cancelKeyTouches();
         long revision = getSharedPreferences("settings", MODE_PRIVATE).getLong("context_revision", 0);
@@ -739,6 +888,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         editorSession.forcedLayout = editorSession.numeric || editorSession.password || ownWordCode;
         invalidateCandidates();
         editorSession.sensitive = isSensitiveEditor(info);
+        if (editorSession.sensitive) markClipGap(true);
         boolean clipboardSearchEditor = clipboardSearchDialogOpen && info != null
                 && getPackageName().equals(info.packageName) && "offlineime-panel-search".equals(info.privateImeOptions);
         if (clipboardSearchEditor) {
@@ -760,6 +910,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             if (emojiShown && emojiSearchReturnMode != null) mode = emojiSearchReturnMode;
             panelSearchRestoresEmoji = false;
             clipboardEnablePromptShown = false;
+            startClipboardListenerIfNeeded();
             return;
         }
         clipboardSearchResumePending = false; clipboardSearchRestorePanel = false; clipboardSearchReturnEditorInfo = null;
@@ -822,6 +973,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     @Override public void onFinishInputView(boolean finishingInput) {
         selectionEdit.clearTransientState();
+        resetCommitQueue();
         keyInputOrder.cancelAll();
         if (keyboardView != null) keyboardView.cancelKeyTouches();
         stopVoiceInput();
@@ -836,8 +988,10 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         flushPersonalDataSave();
         stopVoiceInput();
         if (voiceInput != null) voiceInput.scheduleQuickRelease();
+        HandwritingEngine.scheduleQuickRelease();
         selectionEdit.clearAll();
         cancelRenderRefresh();
+        resetCommitQueue();
         keyInputOrder.cancelAll();
         stopClipboardListener();
         if (clipboardSearchDialogOpen || clipboardSearchResumePending) {
@@ -869,20 +1023,22 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         clearVoiceDraft();
         stopVoiceInput(false);
         cancelRenderRefresh();
+        resetCommitQueue();
         keyInputOrder.cancelAll();
         cancelCandidateWork();
         if (settingsPreferences != null) settingsPreferences.unregisterOnSharedPreferenceChangeListener(settingsListener);
         stopClipboardListener();
+        if (receiverReady) unregisterReceiver(clipEvents);
+        mainHandler.removeCallbacks(expireClip);
+        mainHandler.removeCallbacks(resumeClip);
         if (clipboardHistory != null) clipboardHistory.close();
         if (quickPhrases != null) quickPhrases.removeObserver(quickPhraseObserver);
         if (clipboardUndoExpiry != null) mainHandler.removeCallbacks(clipboardUndoExpiry);
         if (nextWordPredictionExpiry != null) mainHandler.removeCallbacks(nextWordPredictionExpiry);
         clipboardClearBackup = null;
         if (loaderTask != null) loaderTask.cancel(true);
-        if (prewarmTask != null) prewarmTask.cancel(true);
-        if (contextPrewarmTask != null) contextPrewarmTask.cancel(true);
-        if (loaderExecutor != null) loaderExecutor.shutdownNow();
         candidateSession.close();
+        HandwritingEngine.trimMemory();
         flushPersonalDataSave();
         if (dictionary != null) CustomWordStore.IO.execute(dictionary::close);
         if (userDataReceiverRegistered) {
@@ -912,12 +1068,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             invalidateCandidates();
         }
         if (keyboardView != null) refresh();
-        scheduleDictionaryPrewarm();
     }
-
-    private void scheduleDictionaryPrewarm() { }
-
-    private void updateDictionaryPrewarmForInput() { }
 
     @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")
     private void registerUserDataReceiver() {
@@ -987,6 +1138,21 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     @Override public void onKey(String key) {
         if (key == null || key.isEmpty()) return;
+        if ("重输".equals(key) || "隐私模式".equals(key)) resetCommitQueue();
+        if (deferredCommit != null) {
+            if (deferredCommitKey.equals(currentCandidateKey()) && deferredCommitKey.equals(candidateSession.candidatePendingKey)) {
+                TouchCorrectionModel.Sample touch = composingSession.pendingTouch;
+                followingKeys.addLast(() -> onTouchKey(key, touch));
+                return;
+            }
+            resetCommitQueue();
+        }
+        String previous = activeKey;
+        activeKey = key;
+        try { dispatchReadyKey(key); } finally { activeKey = previous; }
+    }
+
+    private void dispatchReadyKey(String key) {
         if ("展开软键盘".equals(key)) {
             if (isHardwareCompactMode()) {
                 hardwareSoftExpanded = true;
@@ -1065,8 +1231,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         }
         if (!"⇧".equals(key)) lastShiftTapUptime = 0;
         if (wordCreationController.handleKey(key)) return;
-        deferredCommitKey = ""; deferredCommitAction = "";
-        if ("重输".equals(key) || "中英".equals(key) || "字".equals(key) || "9键".equals(key) || "ABC".equals(key) || "123".equals(key)) wordCreationController.clearAssembly();
+        if ("重输".equals(key)) wordCreationController.clearAssembly();
         if ("人名模式".equals(key)) {
             wordCreationController.toggleNameMode();
             return;
@@ -1170,6 +1335,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 symbolsShown = false; refresh();
             } return;
         }
+        if (key.startsWith("剪贴工具:")) { clipAction(key.substring(5)); return; }
         if (key.startsWith("粘贴历史")) { pasteHistoryItem(key.substring("粘贴历史".length())); return; }
         if (key.startsWith("手写字:")) {
             HandwritingView pad = handwritingInput();
@@ -1241,11 +1407,21 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             return;
         }
         if (key.startsWith("加入词:")) {
-            if (!editorSession.sensitive && canLearn()
-                    && getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("learn_long_press", true)) {
-                dictionary.addCustomWord(learningCode(), key.substring(3),
-                        mode == Mode.ENGLISH ? "en" : "*");
-                refresh();
+            if (!editorSession.sensitive && canLearn() && dictionary != null
+                    && settingsPreferences.getBoolean("learn_long_press", true)) {
+                String code = learningCode();
+                String word = key.substring(4);
+                String usage = mode == Mode.ENGLISH ? "en" : "*";
+                PinyinDictionary target = dictionary;
+                CustomWordStore.IO.execute(() -> {
+                    target.addCustomWord(code, word, usage);
+                    mainHandler.post(() -> {
+                        if (!destroyed) {
+                            invalidateCandidates();
+                            refresh();
+                        }
+                    });
+                });
             }
             return;
         }
@@ -1571,7 +1747,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             case "剪贴板多选": clipboardMultiSelect = true; clipboardSelection.clear(); refresh(); return;
             case "退出剪贴板多选": clipboardMultiSelect = false; clipboardSelection.clear(); refresh(); return;
             case "删除所选剪贴板":
-                clipboardHistory.removeAll(clipboardSelection);
+                clipboardHistory.removeWithUndo(clipboardSelection,this::rememberRemoval);
                 clipboardSelection.clear();
                 clipboardMultiSelect = false;
                 refresh();
@@ -1663,7 +1839,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 ? Math.min(composingSession.length(), selected.consumedLength) : composingSession.length();
         boolean emojiCandidate = selected.emojiSuggestion;
         InputConnection batch = getCurrentInputConnection();
-        EditorUndo.Snapshot undoBefore = mayRememberEdit() ? EditorUndo.read(batch) : null;
+        EditorUndo.Snapshot undoBefore = editorUndoCommitEnabled && mayRememberEdit() ? EditorUndo.read(batch) : null;
         String replacedComposition = composingSession.hostHasComposingText ? composingSession.raw() : null;
         boolean committed = false;
         selectionEdit.setUndoCandidateCommit(true);
@@ -1702,6 +1878,10 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     @Override public void onCandidatePage(int delta) {
+        if (delta > 0) {
+            if (candidatePage > 0) requestAllCandidates();
+            requestMoreCandidates();
+        }
         int size = CandidatePaging.pageSize(SettingsRepository.integer(settingsPreferences, "candidate_count", 6));
         List<PinyinDictionary.Entry> values = candidates();
         int pages = CandidatePaging.pageCount(values.size(), size);
@@ -1723,11 +1903,14 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         hidePanels();
         candidateExpanded = true;
         candidatePage = 0;
+        requestMoreCandidates();
         if (keyboardView != null) keyboardView.showCandidatePage(
                 mode, composingSession.raw(), candidates(), candidatePage);
     }
 
     @Override public void onMode(Mode requested) {
+        if (!wordCreationController.isActive() && !composingSession.isEmpty()
+                && deferCandidateCommit(() -> onMode(requested))) return;
         if (!wordCreationController.isActive() && !composingSession.isEmpty() && !clearComposing(true)) return;
         wordCreationController.clearAssembly();
         if (wordCreationController.isActive()) { wordCreationController.switchMode(requested); return; }
@@ -1741,7 +1924,6 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     private void updateComposing() {
-        updateDictionaryPrewarmForInput();
         // T9 digits and five-stroke codes are internal lookup paths. Keep them out of the host
         // field; only the candidate row should expose the result.
         composingSession.syncHostComposing(getCurrentInputConnection(),
@@ -1797,8 +1979,14 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             return candidateSession.candidateResults;
         }
 
+        boolean extended = key.equals(extendedCandidateKey) || candidateExpanded;
+        final boolean preview = !creatingWord && !extended && (queryMode == Mode.PINYIN || queryMode == Mode.NINE);
+        final boolean page = !preview && queryMode == Mode.PINYIN && !creatingWord && !key.equals(allCandidatesKey);
+        final String cacheKey = preview ? key + ":preview" : page ? key + ":page" : key;
         CandidateSession.Frame cachedFrame = candidateSession.candidateCache.get(key);
-        if (cachedFrame != null) {
+        if (cachedFrame == null && (page || preview)) cachedFrame = candidateSession.candidateCache.get(key + ":page");
+        if (cachedFrame == null && preview) cachedFrame = candidateSession.candidateCache.get(cacheKey);
+        if (cachedFrame != null && cachedFrame.fresh(System.currentTimeMillis())) {
             cancelCandidateWork();
             candidateSession.candidateResults = cachedFrame.entries;
             candidateSession.candidateResultKey = candidateSession.candidateCompleteKey = candidateSession.candidateSelectableKey = key;
@@ -1810,32 +1998,29 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
         // The reading path already follows the new input. Never display words
         // from the previous query beside it while this query is still pending.
-        candidateSession.candidateResults = java.util.Collections.emptyList();
-        candidateSession.candidateResultKey = "";
-        candidateSession.candidateFirstFrameKey = "";
+        final boolean upgrading = key.equals(candidateSession.candidateSelectableKey)
+                && key.equals(candidateSession.candidateResultKey);
+        if (!upgrading) {
+            candidateSession.candidateResults = java.util.Collections.emptyList();
+            candidateSession.candidateResultKey = "";
+            candidateSession.candidateFirstFrameKey = "";
+            candidateSession.candidateSelectableKey = "";
+        }
         candidateSession.candidateDisplayMode = queryMode;
         candidateSession.candidateDisplayInput = rawInput;
-        candidateSession.candidateCompleteKey = candidateSession.candidateSelectableKey = "";
+        candidateSession.candidateCompleteKey = "";
         // The engine maps its lexicon within milliseconds; onDictionaryReady refreshes.
         if (!dictionary.isLoaded()) return candidateSession.candidateResults;
 
         final CandidateLookup lookup = candidateLookup(queryMode, rawInput, constraint, creatingWord, wordCreationController.isNameMode());
-        final int fullLimit = fullLimitFor(lookup);
-        if (candidateSession.queries == null) {
-            candidateSession.candidateResults = bindCandidateVersion(
-                    displayCandidates(queryMode, runLookup(lookup, creationStrokePrefix, fullLimit).entries, rawInput, lookup.nativeTraditional), key);
-            candidateSession.candidateResultKey = candidateSession.candidateCompleteKey = candidateSession.candidateSelectableKey = key;
-            candidateSession.candidatePendingKey = "";
-            return candidateSession.candidateResults;
-        }
-
+        final int fullLimit = preview ? 72 : page ? 256 : fullLimitFor(lookup);
+        if (candidateSession.queries == null) return candidateSession.candidateResults;
         if (!key.equals(candidateSession.candidatePendingKey)) {
-            cancelCandidateWork();
             candidateSession.candidatePendingKey = key;
             CandidateQueryCoordinator.Ticket ticket = candidateSession.queries.next();
             android.os.CancellationSignal cancellation = ticket.cancellation;
             long requestedAt = candidateSession.measuredCandidateAt;
-            final int firstLimit = lookup.creating ? fullLimit : Math.min(24, fullLimit);
+            final int firstLimit = lookup.creating || upgrading ? fullLimit : Math.min(24, fullLimit);
             // English and stroke queries already scan and rank all matches before applying the limit.
             final boolean rankOnce = queryMode == Mode.ENGLISH || queryMode == Mode.STROKE;
             candidateSession.queries.submit(ticket, () -> {
@@ -1864,10 +2049,10 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                         QueryWork.publishTimings(this, ready.size(), queryMode == Mode.NINE);
                     }
                     if (!needsSupplement || !ready.isEmpty()) {
-                        publishCandidateFrame(ticket, key, rawInput, queryMode, ready, !needsSupplement, requestedAt);
+                        publishCandidateFrame(ticket, key, cacheKey, rawInput, queryMode, ready, !needsSupplement, requestedAt);
                     }
                     if (needsSupplement && !destroyed && candidateSession.queries.isCurrent(ticket)) {
-                        candidateSession.queries.submitSupplement(ticket, () -> {
+                        candidateSession.queries.submitSupplement(ticket, preview && !ready.isEmpty() ? 100L : 0L, () -> {
                             QueryWork.begin(cancellation, ticket.cancelGen);
                             try {
                                 QueryWork.check();
@@ -1879,7 +2064,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                                         displayCandidates(queryMode, all, rawInput, lookup.nativeTraditional), key);
                                 ImePerformanceMonitor.query(this, fullStarted, fullReady.size(), queryMode == Mode.NINE);
                                 QueryWork.publishTimings(this, fullReady.size(), queryMode == Mode.NINE);
-                                publishCandidateFrame(ticket, key, rawInput, queryMode, fullReady, true, requestedAt);
+                                publishCandidateFrame(ticket, key, cacheKey, rawInput, queryMode, fullReady, true, requestedAt);
                             } catch (android.os.OperationCanceledException ignored) {
                                 // Superseded by the next key.
                             } finally { QueryWork.end(); }
@@ -1949,11 +2134,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 && (lookup.constraint.startsWith("=") || lookup.constraint.startsWith("|"));
     }
 
-    /** Runs on a candidate worker lane or, without one, synchronously. */
-    private List<PinyinDictionary.Entry> runLookup(CandidateLookup lookup, String creationStrokes) {
-        return runLookup(lookup, creationStrokes, fullLimitFor(lookup)).entries;
-    }
-
+    /** Only the candidate workers run dictionary searches. */
     private PinyinDictionary.LookupResult runLookup(CandidateLookup lookup, String creationStrokes, int limit) {
         if (lookup.mode == Mode.STROKE) {
             List<PinyinDictionary.Entry> strokes = StrokeInputDictionary.get(this).suggest(lookup.raw, outputTraditional, limit);
@@ -1970,7 +2151,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         return new PinyinDictionary.LookupResult(found, result.mayHaveMore);
     }
 
-    private void publishCandidateFrame(CandidateQueryCoordinator.Ticket ticket, String key, String raw,
+    private void publishCandidateFrame(CandidateQueryCoordinator.Ticket ticket, String key, String cacheKey, String raw,
             Mode queryMode, List<PinyinDictionary.Entry> entries, boolean complete, long requestedAt) {
         mainHandler.post(() -> {
             if (destroyed || ticket.cancellation.isCanceled() || !candidateSession.queries.isCurrent(ticket)
@@ -1984,20 +2165,21 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 candidateSession.candidateFirstFrameKey = key;
                 candidateSession.candidateFirstFrameAt = android.os.SystemClock.uptimeMillis();
             }
+            if (!complete && cacheKey.endsWith(":preview") && !entries.isEmpty()) {
+                // A fast backspace can return before the idle supplement was ever started.
+                candidateSession.candidateCache.put(cacheKey, new CandidateSession.Frame(queryMode, raw, isShuangpin(), published));
+            }
             if (complete) {
                 candidateSession.candidateCompleteKey = key; candidateSession.candidatePendingKey = "";
-                candidateSession.candidateCache.put(key, new CandidateSession.Frame(raw, isShuangpin(), published));
+                candidateSession.candidateCache.put(cacheKey, new CandidateSession.Frame(queryMode, raw, isShuangpin(), published));
                 ImePerformanceMonitor.candidateFrameCompleted(raw);
             }
             composingSession.clearSegmentsCache();
-            refresh();
+            if (deferredCommit == null || !key.equals(deferredCommitKey)) refresh();
             if (complete || firstSelectable)
                 ImePerformanceMonitor.stage(this, complete ? "candidate_ready" : "first_selectable",
                         requestedAt, entries.size(), queryMode == Mode.NINE);
-            if (key.equals(deferredCommitKey)) {
-                String action = deferredCommitAction; deferredCommitKey = ""; deferredCommitAction = "";
-                if ("space".equals(action)) space(); else if ("enter".equals(action)) enter();
-            }
+            resumeCommit(key);
         });
     }
     void onCandidateFrameDrawn(List<PinyinDictionary.Entry> entries) {
@@ -2140,7 +2322,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             if (replacements != null && containsHan(word)) {
                 String replacement = replacements[hanIndex++];
                 if (replacement != null) word = replacement;
-            } else if (mixedCase && word.matches("[A-Za-z][A-Za-z'.-]*")) {
+            } else if (mixedCase && isAsciiWord(word)) {
                 word = word.substring(0, 1).toUpperCase(Locale.ROOT) + word.substring(1);
             }
             result.add(entry.withDisplayWord(word));
@@ -2170,7 +2352,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         String[] offers = dictionary != null ? dictionary.emojiSuggestions(committed) : null;
         if (offers == null || offers.length == 0) offers = fallbackNextWordEmojis(committed);
         if (offers == null || offers.length == 0) return words;
-        EmojiCatalog catalog = EmojiCatalog.get(this);
+        EmojiCatalog catalog = EmojiCatalog.peek();
         android.content.SharedPreferences prefs = getSharedPreferences("emoji", MODE_PRIVATE);
         boolean personalize = mayRememberEdit();
         ArrayList<PinyinDictionary.Entry> result = new ArrayList<>(words);
@@ -2178,7 +2360,11 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         for (String glyph : offers) {
             if (!EmojiCatalog.visible(glyph)) continue;
             String value = personalize ? EmojiPreferences.preferred(prefs, catalog, glyph) : glyph;
-            if (result.stream().anyMatch(entry -> value.equals(entry.word))) continue;
+            boolean duplicate = false;
+            for (int i = 0; i < result.size(); i++) {
+                if (value.equals(result.get(i).word)) { duplicate = true; break; }
+            }
+            if (duplicate) continue;
             PinyinDictionary.Entry item = new PinyinDictionary.Entry(value, 0, PinyinDictionary.TIER_COMPOSED);
             item.emojiSuggestion = true;
             result.add(item);
@@ -2214,23 +2400,31 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         for (int i = leader.wordSegments.size() - 1; (offers == null || offers.length == 0) && i >= 0; i--)
             offers = dictionary.emojiSuggestions(leader.wordSegments.get(i));
         if (offers == null || offers.length == 0) return words;
-        EmojiCatalog catalog = EmojiCatalog.get(this);
+        EmojiCatalog catalog = EmojiCatalog.peek();
         android.content.SharedPreferences prefs = getSharedPreferences("emoji", MODE_PRIVATE);
         List<String> visible = new ArrayList<>(java.util.Arrays.asList(offers));
         visible.removeIf(glyph -> !EmojiCatalog.visible(glyph));
         if (visible.isEmpty()) return words;
         boolean personalize = mayRememberEdit();
         if (personalize) {
-            java.util.Map<String, Integer> recent = new java.util.HashMap<>();
-            for (String glyph : EmojiPreferences.recent(prefs))
-                recent.putIfAbsent(catalog.base(glyph), recent.size());
-            visible.sort(java.util.Comparator.comparingInt(glyph -> recent.getOrDefault(glyph, Integer.MAX_VALUE)));
+            List<String> recentItems = EmojiPreferences.recentView(prefs);
+            if (!recentItems.isEmpty()) {
+                java.util.Map<String, Integer> recent = new java.util.HashMap<>(recentItems.size() * 2);
+                for (int i = 0; i < recentItems.size(); i++) {
+                    recent.putIfAbsent(EmojiPreferences.baseOf(catalog, recentItems.get(i)), i);
+                }
+                visible.sort(java.util.Comparator.comparingInt(glyph -> recent.getOrDefault(glyph, Integer.MAX_VALUE)));
+            }
         }
         ArrayList<PinyinDictionary.Entry> result = new ArrayList<>(words);
-        int first = Math.min(2, words.size()), insert = first;
+        int first = Math.min(leader.matchTier == PinyinDictionary.TIER_EXACT_SHORT ? 5 : 3, words.size()), insert = first;
         for (String glyph : visible) {
             String value = personalize ? EmojiPreferences.preferred(prefs, catalog, glyph) : glyph;
-            if (result.stream().anyMatch(entry -> value.equals(entry.word))) continue;
+            boolean duplicate = false;
+            for (int i = 0; i < result.size(); i++) {
+                if (value.equals(result.get(i).word)) { duplicate = true; break; }
+            }
+            if (duplicate) continue;
             PinyinDictionary.Entry item = new PinyinDictionary.Entry(value, 0, PinyinDictionary.TIER_COMPOSED);
             item.emojiSuggestion = true;
             result.add(insert++, item);
@@ -2275,7 +2469,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     private List<PinyinDictionary.Entry> preserveEnglishCase(
             List<PinyinDictionary.Entry> entries, String rawQuery) {
         if (entries == null || entries.isEmpty() || rawQuery == null || rawQuery.isEmpty()) return entries;
-        String letters = rawQuery.replaceAll("[^A-Za-z]", "");
+        String letters = stripNonAsciiLetters(rawQuery);
         if (letters.isEmpty()) return entries;
         boolean allCaps = letters.length() > 1
                 && letters.equals(letters.toUpperCase(Locale.ROOT));
@@ -2297,13 +2491,13 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     private boolean shouldShowNextWordPredictions(Mode forMode) {
         return (forMode == Mode.PINYIN || forMode == Mode.NINE)
-                && getSharedPreferences("settings", MODE_PRIVATE).getBoolean("next_word_prediction", true)
+                && nextWordPredictionEnabled
                 && dictionary != null && dictionary.isUserDataReady() && lastChineseCommitAt > 0
                 && System.currentTimeMillis() - lastChineseCommitAt <= NEXT_WORD_PREDICTION_WINDOW_MS
                 && containsHan(previousCommittedWord);
     }
 
-    private boolean containsHan(String value) {
+    private static boolean containsHan(String value) {
         if (value == null) return false;
         for (int offset = 0; offset < value.length();) {
             int codePoint = value.codePointAt(offset);
@@ -2311,6 +2505,46 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             offset += Character.charCount(codePoint);
         }
         return false;
+    }
+
+    private static boolean isAllHan(CharSequence value) {
+        if (value == null || value.length() == 0) return false;
+        for (int offset = 0; offset < value.length();) {
+            int codePoint = Character.codePointAt(value, offset);
+            if (Character.UnicodeScript.of(codePoint) != Character.UnicodeScript.HAN) return false;
+            offset += Character.charCount(codePoint);
+        }
+        return true;
+    }
+
+    private static boolean isAsciiWord(String word) {
+        if (word == null || word.isEmpty()) return false;
+        char first = word.charAt(0);
+        if (!((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z'))) return false;
+        for (int i = 1; i < word.length(); i++) {
+            char c = word.charAt(i);
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '\'' || c == '.' || c == '-')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String stripNonAsciiLetters(String raw) {
+        StringBuilder out = null;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            boolean letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+            if (!letter) {
+                if (out == null) {
+                    out = new StringBuilder(raw.length());
+                    out.append(raw, 0, i);
+                }
+            } else if (out != null) {
+                out.append(c);
+            }
+        }
+        return out == null ? raw : out.toString();
     }
 
     private void scheduleNextWordPredictionExpiry() {
@@ -2327,7 +2561,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     private void rememberWord(String word) {
         if (!canLearn() || word == null || word.isEmpty()) return;
-        if (!word.matches("[\\p{IsHan}]+")) { clearWordContext(); return; }
+        if (!isAllHan(word)) { clearWordContext(); return; }
         if (lastChineseCommitAt > 0 && System.currentTimeMillis() - lastChineseCommitAt > NEXT_WORD_PREDICTION_WINDOW_MS)
             clearWordContext();
         if (!previousCommittedWord.isEmpty() && dictionary != null) {
@@ -2357,15 +2591,23 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         if (mode == Mode.STROKE || !learningAllowed()) return;
         String reading = selected.pronunciation.isEmpty() ? fallbackCode : selected.pronunciation;
         if (reading.isEmpty() || selected.matchTier == PinyinDictionary.TIER_FUZZY && selected.pronunciation.isEmpty()) return;
-        boolean assembled = selected.matchTier == PinyinDictionary.TIER_COMPOSED && selected.wordSegments.size() > 1;
-        if (selected.matchTier == PinyinDictionary.TIER_COMPOSED && !assembled) return;
-        if (assembled) {
-            try { reading = CustomWordStore.reading(reading, selected.originalWord); }
-            catch (IllegalArgumentException invalid) { return; }
+        // A decoder-generated sentence is not an independently assembled word.
+        // The caller still records context for its individual segments.
+        if (selected.matchTier == PinyinDictionary.TIER_COMPOSED) return;
+        String usage = personalUsageKey(mode);
+        // Record only the consumed keys of a direct short-word selection.
+        // Locked paths, shuangpin, aliases and generated sentences have no shortcut key.
+        if (selected.matchTier == PinyinDictionary.TIER_EXACT_SHORT && !selected.pronunciation.isEmpty()
+                && selected.wordSegments.isEmpty() && fallbackCode.length() >= 2 && fallbackCode.length() <= 6) {
+            int chars = selected.originalWord.codePointCount(0, selected.originalWord.length());
+            if (chars == 2 || chars == 3) {
+                if (usage.startsWith("26:auto:") && fallbackCode.matches("[a-z]+")) usage = "#26:" + fallbackCode;
+                if (usage.startsWith("9:digits:") && fallbackCode.matches("[2-9]+")) usage = "#9:" + fallbackCode;
+            }
         }
-        queueWordLearning(reading, selected.originalWord, personalUsageKey(mode),
-                selected.matchTier == PinyinDictionary.TIER_FUZZY || assembled
-                        ? PinyinDictionary.TIER_EXACT_FULL : selected.matchTier, assembled);
+        queueWordLearning(reading, selected.originalWord, usage,
+                selected.matchTier == PinyinDictionary.TIER_FUZZY
+                        ? PinyinDictionary.TIER_EXACT_FULL : selected.matchTier, false);
     }
 
     KeyButton.DeleteAction beginDeleteRun() {
@@ -2429,7 +2671,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     private void space(boolean allowLiteralSpace) {
         if (wordCreationController.isActive() && composingSession.isEmpty()) { wordCreationController.showCreationMenu(); return; }
         if (composingSession.isEmpty()) { commit(" "); return; }
-        if (deferCandidateCommit(allowLiteralSpace ? "space" : "enter")) return;
+        if (deferCandidateCommit(() -> space(allowLiteralSpace))) return;
         List<PinyinDictionary.Entry> list = candidatesForCommit();
         if (list.isEmpty() && mode == Mode.NINE) { toastWord("暂无候选，请继续输入或修改拼音"); return; }
         if (list.isEmpty()) {
@@ -2440,8 +2682,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             onCandidateEntry(list.get(0));
             if (composingSession.length() == pendingLength) return;
         }
-        if (allowLiteralSpace && !wordCreationController.isActive()
-                && "space".equals(getSharedPreferences("settings", MODE_PRIVATE).getString("space_behavior", "select"))) {
+        if (allowLiteralSpace && !wordCreationController.isActive() && spaceBehaviorAppendSpace) {
             commit(" "); updateComposing();
         }
     }
@@ -2484,13 +2725,19 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         }
     }
 
-    private boolean deferCandidateCommit(String action) {
+    private boolean deferCandidateCommit(Runnable action) {
         if (candidateSession.queries == null || dictionary == null || !dictionary.isLoaded() || editorSession.sensitive) return false;
         String key = currentCandidateKey();
         if (key.equals(candidateSession.candidateSelectableKey) && key.equals(candidateSession.candidateResultKey)) return false;
         candidates();
+        key = currentCandidateKey();
         if (key.equals(candidateSession.candidateSelectableKey) && key.equals(candidateSession.candidateResultKey)) return false;
-        deferredCommitKey = key; deferredCommitAction = action;
+        if (!key.equals(candidateSession.candidatePendingKey)) return false;
+        if (deferredCommit != null && key.equals(deferredCommitKey)) followingKeys.addLast(action);
+        else {
+            deferredCommitKey = key;
+            deferredCommit = action;
+        }
         return true;
     }
 
@@ -2511,9 +2758,12 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     private boolean clearComposing(boolean commitBest) {
-        wordCreationController.clearAssembly();
+        if (commitBest && !composingSession.isEmpty() && !wordCreationController.isActive()) {
+            String key = activeKey;
+            if (deferCandidateCommit(key != null ? () -> onKey(key) : () -> clearComposing(true))) return false;
+        }
         if (wordCreationController.isActive() && commitBest) { wordCreationController.showCreationMenu(); return true; }
-        if (composingSession.isEmpty()) return true;
+        if (composingSession.isEmpty()) { wordCreationController.clearAssembly(); return true; }
         if (commitBest) {
             List<PinyinDictionary.Entry> list = candidatesForCommit();
             if (list.isEmpty() && mode == Mode.NINE) {
@@ -2533,6 +2783,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             } else clearWordContext();
         }
         InputConnection connection = getCurrentInputConnection();
+        wordCreationController.clearAssembly();
         if (connection != null) connection.finishComposingText();
         composingSession.hostHasComposingText = false;
         composingSession.clearInputOnly();
@@ -2550,7 +2801,8 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         InputConnection connection = getCurrentInputConnection();
         if (connection != null && text != null && text.length() > 0) {
             selectionEdit.clearTransientState();
-            EditorUndo.Snapshot snapshot = !selectionEdit.isUndoCandidateCommit() && text.length() > 1 && mayRememberEdit()
+            EditorUndo.Snapshot snapshot = editorUndoCommitEnabled
+                    && !selectionEdit.isUndoCandidateCommit() && text.length() > 1 && mayRememberEdit()
                     ? EditorUndo.read(connection) : null;
             boolean committed = connection.commitText(text.toString(), 1);
             if (!committed) { selectionEdit.clearUndo(); return false; }
@@ -2559,7 +2811,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                         : snapshot.offset + Math.min(snapshot.start, snapshot.end) + text.length() - trailingPairChars;
                 if (position < 0 || !connection.setSelection(position, position)) sendKey(KeyEvent.KEYCODE_DPAD_LEFT);
             }
-            if (!text.toString().matches("[\\p{IsHan}]+")) clearWordContext();
+            if (!isAllHan(text)) clearWordContext();
             if (snapshot != null) selectionEdit.recordCommitUndo(snapshot, connection, editorSession.generation);
             composingSession.hostHasComposingText = false;
             return true;
@@ -2574,7 +2826,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             else if ("!".equals(key)) value = "！";
         }
         if (!editorSession.sensitive && !editorSession.forcedLayout
-                && settingsPreferences.getBoolean("paired_punctuation", true)
+                && pairedPunctuationEnabled
                 && (fromSymbolPicker || !"'".equals(value))) {
             Mode textMode = mode == Mode.SYMBOLS ? modeBeforeSymbols : mode;
             String pair = SymbolCatalog.pair(value, !fromSymbolPicker && textMode != Mode.ENGLISH);
@@ -2589,7 +2841,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             ClipData clip = cm.getPrimaryClip();
             if (clip != null && clip.getItemCount() > 0) {
                 CharSequence text = clip.getItemAt(0).coerceToText(this);
-                if (text != null) commit(text);
+                if (text != null && commit(text)) { clearWordContext(); quickClip=null; }
             }
         }
     }
@@ -2617,6 +2869,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         clipboardShown = true;
         clipboardEnablePromptShown = false;
         clipboardHistory.retryLoad();
+        sequenceIndex=0;
         startClipboardListenerIfNeeded();
         captureClipboardOnDemand();
         refresh();
@@ -2647,10 +2900,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         if (key.equals(candidateSession.candidateSelectableKey) && key.equals(candidateSession.candidateResultKey)) {
             return candidateSession.candidateResults;
         }
-        if (!dictionary.isLoaded()) return java.util.Collections.emptyList();
-        String raw = composingSession.raw();
-        CandidateLookup lookup = candidateLookup(mode, raw, pathQuery(), false, wordCreationController.isNameMode());
-        return displayCandidates(mode, runLookup(lookup, ""), raw, lookup.nativeTraditional);
+        return java.util.Collections.emptyList();
     }
 
     private void captureClipboardOnDemand() {
@@ -2659,19 +2909,29 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     private void captureClipboardWhileActive() {
         if (!clipboardListenerRegistered || !canUseClipboard()
-                || !settingsPreferences.getBoolean(SettingsRepository.CLIPBOARD_AUTO_CAPTURE, false)) return;
+                || clipPaused() || clipLocked()) return;
         captureCurrentClipboard(false, true);
     }
 
     private void captureCurrentClipboard(boolean showSensitiveNotice, boolean newCopy) {
         try {
+            if (clipPaused() || clipState().getBoolean("gap",false)) return;
+            if (clipLocked() || !defaultKeyboard()) {
+                markClipGap(true);
+                stopClipboardListener();
+                return;
+            }
             ClipboardManager cm = getClipboardManager();
+            if (newCopy && quickClip!=null) {
+                quickClip=null;
+                if (clipWindow && !clipboardShown) refresh();
+            }
             if (cm == null || !cm.hasPrimaryClip() || editorSession.sensitive || !canUseClipboard()) return;
             ClipData clip = cm.getPrimaryClip();
             if (clip == null || clip.getItemCount() == 0) return;
             ClipDescription description = clip.getDescription();
             long timestamp = description == null ? 0 : description.getTimestamp();
-            if (timestamp != 0 && timestamp == lastClipboardTimestamp) return;
+            if (!ClipboardRules.canCapture(timestamp,newCopy,lastClipboardTimestamp,clipState().getLong("after",0))) return;
             CharSequence value = clip.getItemAt(0).getText();
             if (value == null || value.length() == 0 || value.length() > ClipboardHistoryStore.MAX_TEXT_CHARS) return;
             String text = value.toString();
@@ -2682,10 +2942,10 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 rememberClipboardTimestamp(timestamp);
                 return;
             }
-            if (newCopy) clipboardHistory.add(text);
-            else clipboardHistory.addIfAbsent(text);
-            rememberClipboardTimestamp(timestamp);
-            if (clipboardShown && !clipboardEnablePromptShown) refresh();
+            clipboardHistory.capture(text,timestamp,newCopy,()-> {
+                rememberClipboardTimestamp(timestamp);
+                if (timestamp>clipState().getLong("after",0) || timestamp==0 && newCopy) offerClip(text,timestamp);
+            });
         } catch (RuntimeException error) {
             android.util.Log.w("OfflineImeClipboard", "clipboard read failed: " + error.getClass().getSimpleName());
             if (showSensitiveNotice) android.widget.Toast.makeText(this, "暂时无法读取系统剪贴板", android.widget.Toast.LENGTH_SHORT).show();
@@ -2693,7 +2953,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     private void rememberClipboardTimestamp(long timestamp) {
-        if (timestamp == 0) return;
+        if (timestamp <= lastClipboardTimestamp) return;
         lastClipboardTimestamp = timestamp;
         getSharedPreferences("clipboard_capture_state", MODE_PRIVATE).edit()
                 .putLong("last_timestamp", timestamp).apply();
@@ -2705,17 +2965,33 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     private void startClipboardListenerIfNeeded() {
-        if (clipboardSearchDialogOpen || clipboardSearchResumePending) return;
-        android.content.SharedPreferences settings = getSharedPreferences("settings", Context.MODE_PRIVATE);
-        boolean enabled = settings.getBoolean("clipboard_enabled", true)
-                && settings.getBoolean(SettingsRepository.CLIPBOARD_AUTO_CAPTURE, false)
-                && !settings.getBoolean("privacy_mode", false) && !editorSession.sensitive;
-        if (!enabled || clipboardListenerRegistered) return;
+        if (destroyed || clipboardSearchDialogOpen || clipboardSearchResumePending) return;
+        mainHandler.removeCallbacks(resumeClip);
+        long until=pauseUntil();
+        if (clipPaused() && until!=Long.MAX_VALUE)
+            mainHandler.postDelayed(resumeClip,Math.max(1,until-System.currentTimeMillis()));
+        if (!canUseClipboard() || clipPaused() || clipLocked() || !defaultKeyboard()) {
+            if (until>0 && until<=System.currentTimeMillis()) clipState().edit().remove("pause").apply();
+            if (!clipState().getBoolean("gap",false)) markClipGap(true);
+            stopClipboardListener();
+            return;
+        }
+        // A timed pause can overlap a private session or a locked screen. Never
+        // reconstruct a copy from the interval before actual listener recovery.
+        if (clipState().getBoolean("gap",false)) markClipGap(false);
+        if (until>0) clipState().edit().remove("pause").apply();
+        String mode=clipMode();
+        if ("manual".equals(mode) || ("foreground".equals(mode) && !clipWindow)) {
+            stopClipboardListener();
+            return;
+        }
+        if (clipboardListenerRegistered) return;
         ClipboardManager manager = getClipboardManager();
         if (manager == null) return;
         try {
             manager.addPrimaryClipChangedListener(clipboardChangedListener);
             clipboardListenerRegistered = true;
+            if ("background".equals(mode)) captureCurrentClipboard(false,false);
         } catch (RuntimeException error) {
             android.util.Log.w("OfflineImeClipboard", "clipboard listener unavailable: " + error.getClass().getSimpleName());
         }
@@ -2748,30 +3024,37 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             }
         }
         return getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("sensitive_filter", true)
-                && LABELED_ONE_TIME_CODE.matcher(text).find();
+                && ClipboardRules.sensitive(text,settingsPreferences.getBoolean("clipboard_phone",false));
     }
 
     boolean hasClipboardHistory() {
         return canUseClipboard() && !clipboardHistory.listEntries().isEmpty();
     }
 
+    private List<ClipboardHistoryStore.Entry> filteredSource;
+    private List<ClipboardHistoryStore.Entry> filteredClips=java.util.Collections.emptyList();
+    private String filterKey="";
+    private int filterRevision;
     private List<ClipboardHistoryStore.Entry> readClipboardHistory() {
-        List<ClipboardHistoryStore.Entry> entries = clipboardHistory.listEntries();
-        ArrayList<ClipboardHistoryStore.Entry> filtered = new ArrayList<>();
-        String query = clipboardSearchQuery.trim().toLowerCase(Locale.ROOT);
-        boolean filterCodes = getSharedPreferences("settings", Context.MODE_PRIVATE)
-                .getBoolean("sensitive_filter", true);
-        for (ClipboardHistoryStore.Entry entry : entries) {
-            if (filterCodes && LABELED_ONE_TIME_CODE.matcher(entry.text).find()) {
-                clipboardHistory.remove(entry.text);
-                continue;
-            }
-            if ("pinned".equals(clipboardFilter) && !entry.pinned) continue;
-            if ("recent".equals(clipboardFilter) && entry.pinned) continue;
-            if (!query.isEmpty() && !entry.text.toLowerCase(Locale.ROOT).contains(query)) continue;
-            filtered.add(entry);
+        if (!canUseClipboard()) return java.util.Collections.emptyList();
+        List<ClipboardHistoryStore.Entry> source=clipboardHistory.listEntries();
+        String filter=clipboardFilter, query=clipboardSearchQuery, key=filter+"|"+query;
+        if (source!=filteredSource || !key.equals(filterKey)) {
+            filteredSource=source;
+            filterKey=key;
+            filteredClips=java.util.Collections.emptyList();
+            int revision=++filterRevision;
+            boolean protect=settingsPreferences.getBoolean("sensitive_filter",true), phones=settingsPreferences.getBoolean("clipboard_phone",false);
+            PersonalDataIO.EXECUTOR.execute(()-> {
+                List<ClipboardHistoryStore.Entry> rows=ClipboardRules.filter(source,filter,query,protect,phones);
+                mainHandler.post(()->{
+                    if (destroyed || revision!=filterRevision || source!=filteredSource || !canUseClipboard()) return;
+                    filteredClips=rows;
+                    if (clipboardShown) refresh();
+                });
+            });
         }
-        return filtered;
+        return filteredClips;
     }
 
     private void showClipboardSearchDialog() { showPanelSearchDialog(false); }
@@ -2816,7 +3099,6 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                     if (emoji) emojiSearchQuery = input.getText().toString().trim();
                     else {
                         clipboardSearchQuery = input.getText().toString().trim();
-                        clipboardFilter = "all";
                     }
                 })
                 .setNeutralButton("清除搜索", (d, which) -> {
@@ -2940,7 +3222,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         android.widget.Button save = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
         save.setOnClickListener(v -> {
             String value = input.getText().toString(); save.setEnabled(false);
-            quickPhrases.save(id, value, error -> {
+            quickPhrases.save(id.isEmpty()?null:id, value, error -> {
                 if (destroyed || !dialog.isShowing()) return;
                 save.setEnabled(true);
                 if (!error.isEmpty()) { input.setError(error); return; }
@@ -3021,8 +3303,12 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     private void clearClipboardWithUndo() {
-        clipboardHistory.clearWithUndo(before -> {
-            if (destroyed) return;
+        clipboardHistory.clearWithUndo(this::rememberRemoval);
+    }
+
+    private void rememberRemoval(List<ClipboardHistoryStore.Entry> before) {
+            if (destroyed || !canUseClipboard()) return;
+            quickClip=null;
             clipboardClearBackup = before;
             clipboardClearConfirmShown = false;
             clipboardSearchQuery = "";
@@ -3033,9 +3319,8 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 if (clipboardShown) refresh();
             };
             mainHandler.postDelayed(clipboardUndoExpiry, 10_000L);
-            toastWord("已清空剪贴板，可在键盘上撤销");
+            toastWord("已删除，10 秒内可撤销");
             refresh();
-        });
     }
 
     private void undoClipboardClear() {
@@ -3055,11 +3340,130 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     private void removeClipboard(String value) {
-        clipboardHistory.remove(value);
+        clipboardHistory.removeWithUndo(java.util.Collections.singleton(value),this::rememberRemoval);
         refresh();
     }
 
-    private void pasteHistoryItem(String value) { if (value != null && clearComposing(true) && commit(value)) { clipboardShown = false; refresh(); } }
+    private String sequenceKey="";
+    private int sequenceIndex;
+    private void clipAction(String action) {
+        if (!canUseClipboard() || wordCreationController.isActive()) return;
+        if ("关闭".equals(action)) { quickClip=null; refresh(); return; }
+        if ("快捷".equals(action)) { if (quickPreview()!=null && composingSession.isEmpty()) pasteHistoryItem(quickClip); return; }
+        if (action.startsWith("暂停")) { pauseClip(Integer.parseInt(action.substring(2))); return; }
+        if ("连续".equals(action)) {
+            settingsPreferences.edit().putBoolean("clipboard_continuous",!settingsPreferences.getBoolean("clipboard_continuous",false)).apply();
+            return;
+        }
+        if ("一小时".equals(action)) {
+            List<String> recent=new ArrayList<>();
+            for (ClipboardHistoryStore.Entry e:clipboardHistory.listEntries())
+                if (!e.pinned && e.timestamp>=System.currentTimeMillis()-3600000L) recent.add(e.text);
+            if (!recent.isEmpty()) clipboardHistory.removeWithUndo(recent,this::rememberRemoval);
+            else toastWord("最近一小时没有普通记录");
+            return;
+        }
+        if ("顺序".equals(action) || "倒序".equals(action)) {
+            List<ClipboardHistoryStore.Entry> items=new ArrayList<>(readClipboardHistory());
+            if (items.isEmpty()) return;
+            items.sort((a,b)->"顺序".equals(action)?Long.compare(a.timestamp,b.timestamp):Long.compare(b.timestamp,a.timestamp));
+            String key=action+filterKey+items.size()+items.get(0).key+items.get(items.size()-1).key;
+            if (!key.equals(sequenceKey)) { sequenceKey=key; sequenceIndex=0; }
+            if (sequenceIndex>=items.size()) sequenceIndex=0;
+            if (clearComposing(true) && commit(items.get(sequenceIndex).text)) {
+                clearWordContext(); quickClip=null; sequenceIndex++;
+                toastWord("已粘贴 "+sequenceIndex+" / "+items.size());
+                refresh();
+            }
+            return;
+        }
+        if (action.startsWith("合并")) {
+            List<String> chosen=new ArrayList<>(clipboardSelection);
+            if (chosen.isEmpty()) return;
+            if (action.contains("时间")) {
+                java.util.Map<String,Long> times=new java.util.HashMap<>();
+                for (ClipboardHistoryStore.Entry e:clipboardHistory.listEntries()) times.put(e.text,e.timestamp);
+                chosen.sort(java.util.Comparator.comparingLong(t->times.getOrDefault(t,0L)));
+            }
+            if (action.endsWith("自定义")) {
+                editClipDialog(null,chosen);
+                return;
+            }
+            String sep=action.endsWith("换行")?"\n":action.endsWith("空格")?" ":action.endsWith("逗号")?",":"";
+            pasteHistoryItem(String.join(sep,chosen));
+            return;
+        }
+        int split=action.indexOf(':');
+        if (split<0) return;
+        String text=action.substring(split+1);
+        switch (action.substring(0,split)) {
+            case "置顶": clipboardHistory.edit(text,text,true); break;
+            case "复制": getClipboardManager().setPrimaryClip(ClipData.newPlainText("文字",text)); break;
+            case "短语":
+                if (text.length()>1000) toastWord("快捷短语最多 1000 字符");
+                else showQuickPhraseEditor("",text);
+                break;
+            case "编辑": editClipDialog(text,null); break;
+            case "数字": pasteHistoryItem(text.replaceAll("[^0-9]","")); break;
+            case "单行": pasteHistoryItem(text.replaceAll("[\\r\\n]+","")); break;
+            case "修剪": pasteHistoryItem(text.trim()); break;
+        }
+    }
+
+    private void editClipDialog(String original,List<String> selected) {
+        boolean merge=selected!=null;
+        clipboardSearchDialogOpen=true;
+        clipboardSearchRestorePanel=true;
+        clipboardSearchReturnEditorInfo=editorSession.info;
+        panelSearchRestoresEmoji=false;
+        EditText input=new EditText(this);
+        input.setPrivateImeOptions("offlineime-panel-search");
+        input.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setMaxLines(6);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(merge?32:ClipboardHistoryStore.MAX_TEXT_CHARS)});
+        input.setText(merge?"":original);
+        input.setHint(merge?"输入分隔符":"输入文字");
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle(merge?"自定义分隔符":"编辑剪贴板")
+                .setView(input).setPositiveButton(merge?"合并粘贴":"保存",null).setNegativeButton("取消",null).create();
+        attachPanelDialog(dialog);
+        dialog.setOnDismissListener(d->restorePanelAfterDialog());
+        try { dialog.show(); } catch (RuntimeException error) { restorePanelAfterDialog(); return; }
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String value=input.getText().toString();
+            if (privacyMode || !clipboardEnabled) { dialog.dismiss(); return; }
+            if (!merge) {
+                if (!ClipboardHistoryStore.canStore(value) || (settingsPreferences.getBoolean("sensitive_filter",true)
+                        && ClipboardRules.sensitive(value,settingsPreferences.getBoolean("clipboard_phone",false)))) {
+                    input.setError("内容为空、过长或含敏感信息"); return;
+                }
+                clipboardHistory.edit(original,value,false);
+                quickClip=null;
+                dialog.dismiss();
+            } else {
+                EditorInfo target=clipboardSearchReturnEditorInfo;
+                dialog.dismiss();
+                mainHandler.postDelayed(()->{
+                    if (!destroyed && target!=null && sameEditor(target,editorSession.info) &&
+                            !clipboardSearchResumePending && clipboardShown) pasteHistoryItem(String.join(value,selected));
+                },450);
+            }
+        });
+        input.requestFocus();
+        showPhraseEditorKeyboard(input);
+    }
+
+    private void pasteHistoryItem(String value) {
+        if (!canUseClipboard() || value==null || value.isEmpty() || wordCreationController.isActive()) return;
+        if (value.length()>100000) { toastWord("合并内容过长，请分批粘贴"); return; }
+        if (clearComposing(true) && commit(value)) {
+            clearWordContext();
+            quickClip=null;
+            clipboardMultiSelect=false;
+            clipboardSelection.clear();
+            clipboardShown=clipboardShown && settingsPreferences.getBoolean("clipboard_continuous",false);
+            refresh();
+        }
+    }
 
 
     private void toastWord(String message) { android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show(); }
@@ -3112,9 +3516,32 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             }
             return;
         }
-        if (!dictionary.learn(code, word, "en".equals(usage))) return;
-        // Learned words change ranking for every cached frame.
-        candidateSession.candidateCache.evictAll();
+        // Release an in-flight supplemental read before taking the native write lock.
+        if (!candidateSession.candidatePendingKey.isEmpty() && !previouslyAllowed) {
+            cancelCandidateWork();
+            candidateSession.candidatePendingKey = "";
+        }
+        int change;
+        if (!assembled && tier == PinyinDictionary.TIER_EXACT_SHORT
+                && (usage.startsWith("#26:") || usage.startsWith("#9:"))) {
+            // Keep shortcut preference out of the shared full-reading frequency.
+            // The context snapshot also covers deferred learning and global deletion.
+            dictionary.learnContext("", usage, word);
+            change = 2;
+        } else {
+            change = dictionary.learn(code, word, "en".equals(usage));
+        }
+        if (change == 0) return;
+        if (change == 1) {
+            schedulePersonalDataSave();
+            return;
+        }
+        // Context is part of the frame key. Only invalidate frames for the
+        // language whose personal ranking changed (mixed English also affects pinyin).
+        boolean english = "en".equals(usage);
+        candidateSession.candidateCache.removeIf((k, frame) ->
+                english ? frame.mode == Mode.ENGLISH || frame.mode == Mode.PINYIN
+                        : frame.mode == Mode.PINYIN || frame.mode == Mode.NINE);
         cancelCandidateWork();
         candidateSession.candidatePendingKey = candidateSession.candidateCompleteKey = candidateSession.candidateSelectableKey = candidateSession.candidateResultKey = "";
         schedulePersonalDataSave();
@@ -3134,7 +3561,8 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         mainHandler.removeCallbacks(personalDataSave);
         long epoch = learningSaveEpoch;
         personalDataSaveScheduled = false;
-        if (epoch != userDataEpoch || dictionary == null) return;
+        learningSaveEpoch = -1;
+        if (epoch < 0 || epoch != userDataEpoch || dictionary == null) return;
         PinyinDictionary target = dictionary;
         CustomWordStore.IO.execute(() -> {
             if (epoch == userDataEpoch) target.persistLearnedWords();
@@ -3170,8 +3598,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     private boolean learningEnabled() {
-        return dictionary != null && getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("learn_words", true)
-                && !getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("privacy_mode", false);
+        return dictionary != null && learnWordsEnabled && !privacyMode;
     }
     private boolean learningAllowed() {
         return learningEnabled() && !editorSession.sensitive && !clipboardSearchDialogOpen && !isOwnWordEditor(editorSession.info);
@@ -3180,7 +3607,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         // Never persist a partially loaded/rebuilt user-word index.
         return learningAllowed() && dictionary.isUserDataReady();
     }
-    private boolean canUseClipboard() { return !editorSession.sensitive && !clipboardSearchDialogOpen && getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("clipboard_enabled", true) && !getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("privacy_mode", false); }
+    private boolean canUseClipboard() { return !editorSession.sensitive && !clipboardSearchDialogOpen && clipboardEnabled && !privacyMode; }
 
     static String classifyEditorLayout(EditorInfo info) { return EditorSession.classifyEditorLayout(info); }
     static String classifyEditorLayout(int type) { return EditorSession.classifyEditorLayout(type); }
@@ -3213,8 +3640,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     private String convertGeneratedText(String value) {
-        if (value == null || !"traditional".equals(getSharedPreferences("settings", MODE_PRIVATE)
-                .getString("output_script", "simplified"))) return value;
+        if (value == null || !outputTraditional) return value;
         return HanConverter.get(this).toTraditional(value);
     }
 
@@ -3280,7 +3706,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     }
 
     private boolean isPrivacyMode() {
-        return getSharedPreferences("settings", MODE_PRIVATE).getBoolean("privacy_mode", false);
+        return privacyMode;
     }
 
     private void clearVoiceDraft() {
@@ -3505,6 +3931,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     private void invalidateCandidates() {
         composingSession.clearSegmentsCache();
         candidateInputSnapshot = null;
+        extendedCandidateKey = allCandidatesKey = "";
         candidateSession.invalidate();
     }
 
@@ -3533,6 +3960,10 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         keyboardView.postOnAnimation(renderRefreshRunnable);
     }
 
+    private long lastPlacementSettingsRev = -1;
+    private long lastPlacementConfigRev = -1;
+    private boolean lastPlacementHandwritingShown;
+    private boolean lastPlacementHandwritingFullscreen;
     private String lastPlacementGeometry = "";
     private void renderRefreshNow() {
         long renderStarted = ImePerformanceMonitor.start();
@@ -3540,14 +3971,24 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         refreshScheduled = false;
         if (destroyed) return;
         if (keyboardView != null) {
-            android.content.SharedPreferences placementPrefs = getSharedPreferences("settings", MODE_PRIVATE);
-            String placementGeometry = KeyboardPlacement.width(this, placementPrefs) + ":"
-                    + KeyboardPlacement.side(this, placementPrefs) + ":" + KeyboardPlacement.floating(this, placementPrefs)
-                    + ":" + KeyboardPlacement.height(this, placementPrefs)
-                    + ":" + handwritingShown + ":" + handwritingFullscreen;
-            if (!placementGeometry.equals(lastPlacementGeometry)) {
-                lastPlacementGeometry = placementGeometry;
-                updateInputViewLayout();
+            if (lastPlacementSettingsRev != settingsRevision
+                    || lastPlacementConfigRev != configurationRevision
+                    || lastPlacementHandwritingShown != handwritingShown
+                    || lastPlacementHandwritingFullscreen != handwritingFullscreen) {
+                lastPlacementSettingsRev = settingsRevision;
+                lastPlacementConfigRev = configurationRevision;
+                lastPlacementHandwritingShown = handwritingShown;
+                lastPlacementHandwritingFullscreen = handwritingFullscreen;
+                android.content.SharedPreferences placementPrefs = settingsPreferences != null
+                        ? settingsPreferences : getSharedPreferences("settings", MODE_PRIVATE);
+                String placementGeometry = KeyboardPlacement.width(this, placementPrefs) + ":"
+                        + KeyboardPlacement.side(this, placementPrefs) + ":" + KeyboardPlacement.floating(this, placementPrefs)
+                        + ":" + KeyboardPlacement.height(this, placementPrefs)
+                        + ":" + handwritingShown + ":" + handwritingFullscreen;
+                if (!placementGeometry.equals(lastPlacementGeometry)) {
+                    lastPlacementGeometry = placementGeometry;
+                    updateInputViewLayout();
+                }
             }
             if (clipboardSearchDialogOpen) keyboardView.refresh(mode, shift, composingSession.raw(), candidates());
             else if (toolsShown) keyboardView.showTools();
@@ -3585,7 +4026,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     private void rememberEmoji(String emoji) {
         if (!mayRememberEdit() || emoji == null || emoji.isEmpty()) return;
-        EmojiPreferences.remember(getSharedPreferences("emoji", MODE_PRIVATE), EmojiCatalog.get(this), emoji);
+        EmojiPreferences.remember(getSharedPreferences("emoji", MODE_PRIVATE), EmojiCatalog.peek(), emoji);
         candidateSession.candidateCache.evictAll();
     }
 

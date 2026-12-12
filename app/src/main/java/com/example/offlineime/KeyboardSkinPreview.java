@@ -39,7 +39,7 @@ final class KeyboardSkinPreview extends View {
     private CandidateTextStyle candidateStyle;
     private float keyFont, keyGap, keyRadius;
     private int heightDp, customBgDim;
-    private boolean nine, traditional, showNineNumbers, showToolbar, showMode, showComposing, showNumberRow;
+    private boolean nine, traditional, showNineNumbers, showToolbar, showMode, showComposing, showNumberRow, tabletPcPreview;
     private boolean layoutOptions, inputOptions, previewsHeight, previewLandscape;
     private String code;
     private List<String> toolbar = Collections.emptyList();
@@ -108,7 +108,8 @@ final class KeyboardSkinPreview extends View {
         nine = "nine".equals(SettingsRepository.string(values, "default_layout", "qwerty"));
         traditional = "traditional".equals(SettingsRepository.string(values, "output_script", "simplified"));
         showNineNumbers = !"letters".equals(SettingsRepository.string(values, "nine_key_labels", "letters_numbers"));
-        showNumberRow = !nine && SettingsRepository.bool(values, "qwerty_number_row", false);
+        tabletPcPreview = tablet && !nine && SettingsRepository.bool(values, "tablet_pc_layout", true);
+        showNumberRow = !nine && (tabletPcPreview || SettingsRepository.bool(values, "qwerty_number_row", false));
         showToolbar = !inputOptions && SettingsRepository.bool(values, "toolbar", true);
         showMode = SettingsRepository.bool(values, "show_mode", true);
         showComposing = inputOptions || layoutOptions && SettingsRepository.bool(values, "show_composing", true);
@@ -159,8 +160,13 @@ final class KeyboardSkinPreview extends View {
         canvas.drawRect(0, 0, getWidth(), Math.max(1f, dp(0.75f)), paint);
 
         float top = padding;
+        if (showComposing) {
+            float stripHeight = Math.min(dp(15), getHeight() * 0.12f);
+            drawComposingOverlay(canvas, padding, top, width, stripHeight);
+            top += stripHeight + dp(2);
+        }
         if (showToolbar) {
-            float height = Math.min(dp(20), getHeight() * 0.16f);
+            float height = Math.min(dp(18), getHeight() * 0.14f);
             drawToolbar(canvas, padding, top, width, height);
             top += height;
         }
@@ -168,9 +174,15 @@ final class KeyboardSkinPreview extends View {
         top += header;
         float rowHeight = (getHeight() - padding - top) / (showNumberRow ? 5f : 4f);
         if (rowHeight >= 2f) {
-            if (nine) drawNineKeys(canvas, padding, top, width, rowHeight);
-            else drawQwerty(canvas, padding, top, width, rowHeight);
-            drawBottomRow(canvas, padding, getHeight() - padding - rowHeight, width, rowHeight);
+            if (nine) {
+                drawNineKeys(canvas, padding, top, width, rowHeight);
+                drawBottomRow(canvas, padding, getHeight() - padding - rowHeight, width, rowHeight);
+            } else if (tabletPcPreview) {
+                drawTabletPcQwerty(canvas, padding, top, width, rowHeight);
+            } else {
+                drawQwerty(canvas, padding, top, width, rowHeight);
+                drawBottomRow(canvas, padding, getHeight() - padding - rowHeight, width, rowHeight);
+            }
         }
         canvas.restoreToCount(save);
     }
@@ -204,20 +216,27 @@ final class KeyboardSkinPreview extends View {
         drawIcon(canvas, R.drawable.ic_toolbar_hide, downX, y, iconSize, theme.toolbarIcon);
     }
 
+    private void drawComposingOverlay(Canvas canvas, float left, float top, float width, float height) {
+        paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        float textSize = Math.min(dp(9.5f), height * 0.68f);
+        paint.setTextSize(textSize);
+        float chipWidth = Math.min(width * 0.45f, paint.measureText(code) + dp(12));
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(KeyboardTheme.withAlpha(theme.key, theme.isDark ? 0xaa : 0xc4));
+        canvas.drawRoundRect(left, top, left + chipWidth, top + height, height * 0.5f, height * 0.5f, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1f, dp(0.6f)));
+        paint.setColor(KeyboardTheme.withAlpha(theme.text, theme.isDark ? 0x2c : 0x1c));
+        canvas.drawRoundRect(left, top, left + chipWidth, top + height, height * 0.5f, height * 0.5f, paint);
+        paint.setStyle(Paint.Style.FILL);
+        drawLabel(canvas, code, left + chipWidth / 2f, top, chipWidth - dp(6), height,
+                KeyboardTheme.readableText(theme.text, theme.background), textSize);
+    }
+
     private void drawCandidates(Canvas canvas, float left, float top, float height, float width) {
         String[] words = traditional ? TRADITIONAL_WORDS : WORDS;
         float end = left + width;
         float textSize = Math.min(candidateStyle.textPx(getContext(), false) * 0.64f, height * 0.62f);
-        if (showComposing) {
-            paint.setTypeface(Typeface.DEFAULT);
-            paint.setTextSize(textSize * 0.8f);
-            float chipWidth = Math.min(width * 0.32f, paint.measureText(code) + dp(8));
-            paint.setColor(theme.candidateChipBackground);
-            canvas.drawRoundRect(left, top + dp(2), left + chipWidth, top + height - dp(2), dp(5), dp(5), paint);
-            drawLabel(canvas, code, left + chipWidth / 2f, top, chipWidth - dp(4), height,
-                    theme.candidateChipText, textSize * 0.8f);
-            left += chipWidth + dp(3);
-        }
         float iconSize = Math.min(dp(14), height * 0.75f);
         drawIcon(canvas, R.drawable.ic_candidate_expand, end - iconSize / 2f, top + height / 2f,
                 iconSize, theme.toolbarIcon);
@@ -263,6 +282,41 @@ final class KeyboardSkinPreview extends View {
         drawKey(canvas, "⇧", "", left, third, cell * 1.5f, rowHeight, functionFace);
         drawLetterRow(canvas, QWERTY[2], left + cell * 1.5f, third, cell, rowHeight);
         drawKey(canvas, "⌫", "", left + cell * 8.5f, third, cell * 1.5f, rowHeight, functionFace);
+    }
+
+    private void drawTabletPcQwerty(Canvas canvas, float left, float top, float width, float rowHeight) {
+        float unit = width / 12.5f;
+        drawLetterRow(canvas, "1234567890", left, top, unit, rowHeight);
+        drawKey(canvas, "-", "", left + unit * 10f, top, unit * 1.25f, rowHeight, letterFace);
+        drawKey(canvas, "=", "", left + unit * 11.25f, top, unit * 1.25f, rowHeight, letterFace);
+
+        float r1 = top + rowHeight;
+        drawKey(canvas, "Tab", "", left, r1, unit * 1.0f, rowHeight, functionFace);
+        drawLetterRow(canvas, QWERTY[0], left + unit * 1.0f, r1, unit, rowHeight);
+        drawKey(canvas, "⌫", "", left + unit * 11.0f, r1, unit * 1.5f, rowHeight, functionFace);
+
+        float r2 = top + 2f * rowHeight;
+        drawKey(canvas, "Caps", "", left, r2, unit * 1.25f, rowHeight, functionFace);
+        drawLetterRow(canvas, QWERTY[1], left + unit * 1.25f, r2, unit, rowHeight);
+        drawKey(canvas, "，", "", left + unit * 10.25f, r2, unit * 0.95f, rowHeight, letterFace);
+        drawKey(canvas, "发送", "", left + unit * 11.2f, r2, unit * 1.3f, rowHeight, actionFace);
+
+        float r3 = top + 3f * rowHeight;
+        drawKey(canvas, "⇧", "", left, r3, unit * 1.55f, rowHeight, functionFace);
+        drawLetterRow(canvas, QWERTY[2], left + unit * 1.55f, r3, unit, rowHeight);
+        drawKey(canvas, "。", "", left + unit * 8.55f, r3, unit * 1.15f, rowHeight, letterFace);
+        drawKey(canvas, "？", "", left + unit * 9.70f, r3, unit * 1.15f, rowHeight, letterFace);
+        drawKey(canvas, "⇧", "", left + unit * 10.85f, r3, unit * 1.65f, rowHeight, functionFace);
+
+        float r4 = top + 4f * rowHeight;
+        float x = left;
+        String[] labels = {"符号", "123", "撤销", "空格", "中/英", "←", "→", "收起"};
+        float[] weights = {1.15f, 1.10f, 1.15f, 4.75f, 1.20f, 1.00f, 1.00f, 1.15f};
+        for (int i = 0; i < labels.length; i++) {
+            float w = unit * weights[i];
+            drawKey(canvas, labels[i], "", x, r4, w, rowHeight, i == 3 ? spaceFace : functionFace);
+            x += w;
+        }
     }
 
     private void drawLetterRow(Canvas canvas, String letters, float left, float top, float cell, float rowHeight) {

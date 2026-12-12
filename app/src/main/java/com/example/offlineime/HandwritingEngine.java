@@ -1,16 +1,95 @@
 package com.example.offlineime;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /** Both bundled models live and close on the same worker; all results stay in memory. */
 final class HandwritingEngine implements AutoCloseable {
     private static final float SINGLE_FAST_PATH_CONFIDENCE = .90f;
+    private static final long IDLE_RELEASE_DELAY_MS = 60_000L;
+    private static final long QUICK_RELEASE_DELAY_MS = 20_000L;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final AtomicLong POOL_GENERATION = new AtomicLong();
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "offline-handwriting-worker");
+        t.setDaemon(true);
+        return t;
+    });
+    private static int activeUsers;
+    // Owned exclusively by WORKER.
+    private static HandwritingEngine pooledEngine;
+    private static final Runnable IDLE_RELEASE_TASK = HandwritingEngine::releasePooledIfIdle;
+
     private final ExtendedHandwritingModel extended = new ExtendedHandwritingModel();
     private final NeuralHandwritingModel common = new NeuralHandwritingModel();
+
+    static Future<?> retainAndPrepare(Context context) {
+        activeUsers++;
+        MAIN.removeCallbacks(IDLE_RELEASE_TASK);
+        POOL_GENERATION.incrementAndGet();
+        Context app = context.getApplicationContext();
+        return WORKER.submit(() -> {
+            Thread.interrupted();
+            acquirePooled().prepare(app);
+        });
+    }
+
+    static Future<?> submitRecognize(Context context,
+                                     List<List<OfflineHandwritingRecognizer.Point>> strokes,
+                                     boolean continuous, List<Integer> boundaries,
+                                     Consumer<Result> onResult) {
+        Context app = context.getApplicationContext();
+        return WORKER.submit(() -> {
+            Thread.interrupted();
+            Result recognized = acquirePooled().recognize(app, strokes, continuous, boundaries);
+            if (!Thread.currentThread().isInterrupted()) onResult.accept(recognized);
+        });
+    }
+
+    static void releaseUser() {
+        if (activeUsers > 0) activeUsers--;
+        if (activeUsers == 0) schedulePoolRelease(IDLE_RELEASE_DELAY_MS);
+    }
+
+    static void scheduleQuickRelease() {
+        if (activeUsers == 0) schedulePoolRelease(QUICK_RELEASE_DELAY_MS);
+    }
+
+    static void trimMemory() {
+        MAIN.removeCallbacks(IDLE_RELEASE_TASK);
+        if (activeUsers == 0) releasePooledIfIdle();
+    }
+
+    private static void schedulePoolRelease(long delayMs) {
+        MAIN.removeCallbacks(IDLE_RELEASE_TASK);
+        MAIN.postDelayed(IDLE_RELEASE_TASK, delayMs);
+    }
+
+    private static void releasePooledIfIdle() {
+        final long generation = POOL_GENERATION.get();
+        WORKER.execute(() -> {
+            Thread.interrupted();
+            if (POOL_GENERATION.get() == generation && pooledEngine != null) {
+                pooledEngine.close();
+                pooledEngine = null;
+            }
+        });
+    }
+
+    private static HandwritingEngine acquirePooled() {
+        if (pooledEngine == null) pooledEngine = new HandwritingEngine();
+        return pooledEngine;
+    }
 
     static final class Result {
         final List<String> candidates;
@@ -117,12 +196,16 @@ final class HandwritingEngine implements AutoCloseable {
     }
 
     private static List<String> convert(Context context, List<String> values) {
+        if (values.isEmpty()) return Collections.emptyList();
         boolean traditional = "traditional".equals(context.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getString("output_script", "simplified"));
-        ArrayList<String> result = new ArrayList<>();
-        for (String value : values) {
-            String text = traditional ? HanConverter.get(context).toTraditional(value) : HanConverter.get(context).toSimplified(value);
-            if (!text.isEmpty() && !result.contains(text)) result.add(text);
+        String[] inputs = values.toArray(new String[0]);
+        HanConverter converter = HanConverter.get(context);
+        String[] converted = traditional ? converter.toTraditionalBatch(inputs) : converter.toSimplifiedBatch(inputs);
+        ArrayList<String> result = new ArrayList<>(values.size());
+        for (int i = 0; i < inputs.length; i++) {
+            String text = converted != null && converted[i] != null ? converted[i] : inputs[i];
+            if (text != null && !text.isEmpty() && !result.contains(text)) result.add(text);
         }
         return result;
     }

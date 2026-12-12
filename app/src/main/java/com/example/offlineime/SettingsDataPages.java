@@ -86,15 +86,22 @@ final class SettingsDataPages {
     void buildClipboardSection(LinearLayout content) {
         host.addSubheading(content, host.getString(R.string.settings_clipboard_history));
         host.rows.addSwitch(content, host.getString(R.string.settings_pref_clipboard_enabled), "clipboard_enabled", true);
-        host.rows.addSwitch(content, host.getString(R.string.settings_pref_clipboard_capture_while_typing),
-                host.getString(R.string.settings_clipboard_auto_capture_summary),
-                SettingsRepository.CLIPBOARD_AUTO_CAPTURE, false, R.string.settings_clipboard_auto_capture_prompt);
-        host.rows.addChoice(content, host.getString(R.string.settings_pref_clipboard_limit), "clipboard_limit",
-                host.getResources().getStringArray(R.array.settings_pref_clipboard_limit_options),
-                new String[]{"10", "20", "50", "100"});
-        host.rows.addChoice(content, host.getString(R.string.settings_pref_clipboard_retention_days), "clipboard_retention_days",
-                host.getResources().getStringArray(R.array.settings_pref_clipboard_retention_days_options),
-                new String[]{"1", "7", "30", "0"}, "7");
+        android.content.SharedPreferences prefs=host.getSharedPreferences("settings",0);
+        host.rows.addChoice(content,"记录模式","clipboard_mode",new String[]{"静默后台记录","仅键盘显示时","仅打开面板时"},
+                new String[]{"background","foreground","manual"},prefs.getBoolean(SettingsRepository.CLIPBOARD_AUTO_CAPTURE,true)?"background":"manual");
+        host.rows.addSwitch(content,"候选栏快捷粘贴","clipboard_quick",true);
+        host.rows.addChoice(content,"快捷粘贴显示时间","clipboard_seconds",new String[]{"15 秒","30 秒","60 秒","2 分钟"},new String[]{"15","30","60","120"},"60");
+        host.rows.addSwitch(content,"连续粘贴","粘贴后保持面板打开","clipboard_continuous",false);
+        host.rows.addSwitch(content,"重复内容移至顶部","clipboard_promote",true);
+        host.rows.addSwitch(content,"智能分类","clipboard_categories",true);
+        host.rows.addSwitch(content,"显示复制时间","clipboard_time",true);
+        host.rows.addSwitch(content,"锁屏暂停记录","clipboard_lock",true);
+        host.rows.addSwitch(content,"过滤敏感信息","sensitive_filter",true);
+        host.rows.addSwitch(content,"同时过滤电话号码","需开启敏感信息过滤","clipboard_phone",false);
+        host.rows.addChoice(content,host.getString(R.string.settings_pref_clipboard_limit),"clipboard_limit",host.getResources().getStringArray(R.array.settings_pref_clipboard_limit_options),
+                new String[]{"10","20","30","50","100","200","500"},"50");
+        host.rows.addChoice(content,host.getString(R.string.settings_pref_clipboard_retention_days),"clipboard_retention_days",
+                host.getResources().getStringArray(R.array.settings_pref_clipboard_retention_days_options),new String[]{"-1","1","3","7","15","30","0"},"7");
         host.addSubheading(content, host.getString(R.string.settings_clipboard_description));
         host.rows.addExpandableHelp(content, host.getString(R.string.settings_help_clipboard_history),
                 host.getString(R.string.settings_help_clipboard_history_detail));
@@ -115,7 +122,6 @@ final class SettingsDataPages {
     }
 
     private void addCustomWordControls(LinearLayout parent) {
-        SharedPreferences preferences = host.preferences();
         TextView hint = host.text("可在这里添加和管理自定义词，保存后供输入时使用。", 14, host.palette().textSecondary);
         parent.addView(hint, new LinearLayout.LayoutParams(-1, -2));
         for (String title : new String[]{"添加自定义词", "管理自定义词与学习词", "导入、导出与备份词库"}) {
@@ -128,9 +134,7 @@ final class SettingsDataPages {
         Button clearContext = new Button(host);
         clearContext.setText("清除联想记录");
         clearContext.setOnClickListener(v -> CustomWordStore.IO.execute(() -> {
-            long revision = Math.max(System.currentTimeMillis(), preferences.getLong("context_revision", 0) + 1);
-            boolean cleared = SecureLocalStore.clear(host, "context_model", "offline_ime_context");
-            if (cleared) preferences.edit().putLong("context_revision", revision).apply();
+            boolean cleared = PinyinDictionary.clearStoredContext(host);
             host.runOnUiThread(() -> {
                 if (!host.isFinishing() && !host.isDestroyed()) {
                     Toast.makeText(host, cleared ? "联想记录已清除" : "清除失败，请重试", Toast.LENGTH_SHORT).show();
@@ -145,7 +149,8 @@ final class SettingsDataPages {
         ClipboardHistoryStore.flushBeforeGlobalClear();
         boolean cleared = PinyinDictionary.clearStoredUserWords(host);
         cleared &= CustomWordStore.clear(host);
-        cleared &= SecureLocalStore.clear(host, "context_model", "offline_ime_context");
+        cleared &= PinyinDictionary.clearStoredContext(host);
+        cleared &= ClipboardHistoryStore.deleteDatabase(host);
         cleared &= SecureLocalStore.clear(host, "clipboard_history", "offline_ime_clipboard");
         cleared &= host.getSharedPreferences("clipboard_capture_state", Context.MODE_PRIVATE).edit().clear().commit();
         cleared &= SecureLocalStore.clear(host, "quick_phrases", "offline_ime_quick_phrases");

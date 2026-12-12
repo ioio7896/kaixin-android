@@ -1,8 +1,8 @@
 # Third-party notices
 
-The root `LICENSE` applies to the project's original source code. Third-party
-code, dictionaries, datasets, and artwork remain under their respective terms;
-the MIT license does not relicense them.
+The root `LICENSE` applies to the project's original source code (Apache License 2.0).
+Third-party code, dictionaries, datasets, and artwork remain under their respective terms;
+the Apache License 2.0 does not relicense them.
 
 Notices and license texts shipped with the app are kept alongside the relevant
 assets. In particular:

@@ -37,9 +37,15 @@ final class KeyCapDrawable extends Drawable {
     void setNormalStyle(boolean functionKey, boolean spaceKey) {
         int normal = functionKey ? theme.functionSurface : theme.keySurface;
         if (theme.isBorderless()) {
-            normal = spaceKey || functionKey
-                    ? KeyboardTheme.withAlpha(theme.function, spaceKey ? 0x80 : 0x58)
-                    : Color.TRANSPARENT;
+            if (!functionKey && theme.hasCustomLetterColor) {
+                normal = KeyboardTheme.withAlpha(theme.key, theme.hasCustomBackground ? 0xc8 : 0xdc);
+            } else if (functionKey && theme.hasCustomFunctionColor) {
+                normal = KeyboardTheme.withAlpha(theme.function, theme.hasCustomBackground ? 0xc0 : 0xdc);
+            } else {
+                normal = spaceKey || functionKey
+                        ? KeyboardTheme.withAlpha(theme.function, spaceKey ? 0x80 : 0x58)
+                        : Color.TRANSPARENT;
+            }
         }
         int pressed = KeyboardTheme.mix(functionKey ? theme.function : theme.key,
                 theme.accent, theme.isDark ? 0.30 : 0.18);

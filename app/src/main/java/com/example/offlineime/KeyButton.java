@@ -19,12 +19,26 @@ public final class KeyButton extends Button {
     static final long RELEASE_DELAY_MS = 33;
     private static final String OPTICAL_PUNCTUATION = ",.，。、；：！？·…";
 
+    private static final Paint PRIMARY_LABEL_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final Paint SECONDARY_LABEL_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final Paint CAPTION_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final Paint.FontMetrics PRIMARY_METRICS = new Paint.FontMetrics();
+    private static final Paint.FontMetrics SECONDARY_METRICS = new Paint.FontMetrics();
+    private static final Paint.FontMetrics CAPTION_METRICS = new Paint.FontMetrics();
+    private static final Rect GLYPH_BOUNDS = new Rect();
+    static {
+        CAPTION_PAINT.setTextAlign(Paint.Align.CENTER);
+        SECONDARY_LABEL_PAINT.setTypeface(Typeface.SANS_SERIF);
+    }
+
     private final float maxFont;
     private final String label;
     private final KeyboardTheme theme;
     private final boolean functionKey;
     private final boolean spaceKey;
     private final boolean opticalPunctuation;
+    private final float density;
+    private final float scaledDensity;
     private boolean previewEnabled, deleteKey, releasePending;
     private KeyPreview preview;
     private final Runnable restorePress = this::restorePress;
@@ -32,11 +46,6 @@ public final class KeyButton extends Button {
     private final String secondaryLabel;
     private String letterLabel;
     private final int secondaryLabelColor;
-    private final Paint primaryLabelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint secondaryLabelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint.FontMetrics primaryMetrics = new Paint.FontMetrics();
-    private final Paint.FontMetrics secondaryMetrics = new Paint.FontMetrics();
-    private final Rect glyphBounds = new Rect();
     private String swipeUpHint = "";
     private boolean secondaryLabelVisible = true;
     private final SparseArray<Touch> touches = new SparseArray<>();
@@ -67,9 +76,19 @@ public final class KeyButton extends Button {
     private final KeyCapDrawable keyCapBackground;
     private int symbolIconResource;
     private Drawable symbolIcon;
+    private int symbolIconTint;
+    private boolean symbolIconTintSet;
     private String symbolCaption = "";
-    private final Paint captionPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint.FontMetrics captionMetrics = new Paint.FontMetrics();
+    // Cached layout metrics so steady-state press/release draws avoid measureText/getFontMetrics.
+    private int layoutCacheWidth = -1, layoutCacheHeight = -1;
+    private String layoutCacheMain, layoutCacheHint;
+    private boolean layoutCachePrimaryLeftAlign;
+    private float cachedPrimaryTextPx, cachedPrimaryX, cachedPrimaryY;
+    private float cachedSecondaryTextPx, cachedSecondaryX, cachedSecondaryY;
+    private boolean cachedSecondaryRightAlign;
+    private int cachedIconLeft, cachedIconTop, cachedIconRight, cachedIconBottom;
+    private float cachedCaptionTextPx, cachedCaptionX, cachedCaptionY;
+    private boolean cachedCaptionActionFace;
 
     private static final class Touch {
         int id;
@@ -100,13 +119,20 @@ public final class KeyButton extends Button {
         setAlternateAction(action);
         alternateSwipeEnabled = true;
         alternateHoldTimeout = 0;
+        invalidateDrawLayoutCache();
         setText("");
         setContentDescription(symbolDescription(label) + "，上划或长按输入 " + symbol);
         invalidate();
     }
     public void setSecondaryLabelVisible(boolean visible) {
+        if (secondaryLabelVisible == visible) return;
         secondaryLabelVisible = visible;
+        invalidateDrawLayoutCache();
         invalidate();
+    }
+    private void invalidateDrawLayoutCache() {
+        layoutCacheWidth = -1;
+        layoutCacheHeight = -1;
     }
     public void setRepeatDelete() {
         deleteKey = true;
@@ -149,19 +175,19 @@ public final class KeyButton extends Button {
         this.functionKey = function;
         this.spaceKey = "空格".equals(this.label) || this.label.startsWith("Space");
         this.opticalPunctuation = isOpticalPunctuation(this.label);
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        this.density = dm.density;
+        this.scaledDensity = dm.scaledDensity;
         deleteKey = "⌫".equals(this.label) || "退格".equals(this.label) || "删除".equals(this.label);
         feedback = KeyFeedback.get(c);
         inputOrder = c instanceof OfflineImeService ? ((OfflineImeService) c).keyInputOrder() : new OrderedKeyInput();
         touchSlop = ViewConfiguration.get(c).getScaledTouchSlop();
         Typeface keyFace = theme.keyTypeface();
-        captionPaint.setTextAlign(Paint.Align.CENTER);
-        captionPaint.setTypeface(keyFace);
-        secondaryLabelPaint.setTypeface(Typeface.SANS_SERIF);
         int lineBreak = this.label.indexOf('\n');
         boolean stacked = lineBreak > 0 && lineBreak + 1 < this.label.length();
         primaryLabel = stacked ? this.label.substring(lineBreak + 1) : "";
         secondaryLabel = stacked ? this.label.substring(0, lineBreak) : "";
-        secondaryLabelColor = KeyboardTheme.withAlpha(theme.text, theme.isDark ? 0x80 : 0x76);
+        secondaryLabelColor = theme.keySecondaryForeground(functionKey, spaceKey);
         setText(this.label); setAllCaps(false); setMinHeight(0); setMinWidth(0); setGravity(Gravity.CENTER); setPadding(0,0,0,0);
         setIncludeFontPadding(false);
         setTypeface(keyFace);
@@ -190,6 +216,8 @@ public final class KeyButton extends Button {
         if (!currentText.isEmpty()) symbolCaption = currentText;
         symbolIconResource = drawableResource;
         symbolIcon = null;
+        symbolIconTintSet = false;
+        invalidateDrawLayoutCache();
         setText("");
         if (description != null && !description.isEmpty()) setContentDescription(description);
         invalidate();
@@ -198,6 +226,7 @@ public final class KeyButton extends Button {
     void setActionCaption(String caption) {
         if (caption.equals(symbolCaption)) return;
         symbolCaption = caption;
+        invalidateDrawLayoutCache();
         setContentDescription(caption);
         invalidate();
     }
@@ -210,6 +239,7 @@ public final class KeyButton extends Button {
         letterLabel = display;
         if (!primaryLabel.isEmpty()) primaryLabel = display;
         else if (swipeUpHint.isEmpty()) setText(display);
+        invalidateDrawLayoutCache();
         setContentDescription(!primaryLabel.isEmpty() ? secondaryLabel + "\n" + display
                 : swipeUpHint.isEmpty() ? display : display + "，上划或长按输入 " + swipeUpHint);
         invalidate();
@@ -265,184 +295,244 @@ public final class KeyButton extends Button {
             Drawable loaded = getContext().getDrawable(symbolIconResource);
             if (loaded == null) { canvas.restoreToCount(save); return; }
             symbolIcon = loaded.mutate();
+            symbolIconTintSet = false;
+            invalidateDrawLayoutCache();
         }
         Drawable icon = symbolIcon;
-        icon.setTint(getCurrentTextColor());
-
-        boolean pureEnterIcon = symbolIconResource == R.drawable.ic_key_enter;
-        float iconSize = dp(pureEnterIcon ? 22 : 21);
-        captionPaint.setColor(getCurrentTextColor());
-        float textSp = (pureEnterIcon || symbolCaption.isEmpty()) ? 0 : Math.max(10, maxFont - 6);
-        if (textSp > 0) {
-            float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
-            captionPaint.setTextSize(textSp * scaledDensity);
-            float maxTextWidth = Math.max(dp(24), getWidth() - dp(8));
-            while (captionPaint.measureText(symbolCaption) > maxTextWidth && textSp > 10) {
-                textSp -= 1;
-                captionPaint.setTextSize(textSp * scaledDensity);
-            }
+        int currentColor = getCurrentTextColor();
+        if (!symbolIconTintSet || symbolIconTint != currentColor) {
+            icon.setTint(currentColor);
+            symbolIconTint = currentColor;
+            symbolIconTintSet = true;
         }
-
-        captionPaint.getFontMetrics(captionMetrics);
-        Paint.FontMetrics metrics = captionMetrics;
-        float captionHeight = textSp == 0 ? 0 : metrics.descent - metrics.ascent;
-        float gap = textSp == 0 ? 0 : dp(2);
-        float groupHeight = iconSize + gap + captionHeight;
-        float availableHeight = Math.max(dp(16), getHeight() - dp(6));
-        if (groupHeight > availableHeight && groupHeight > 0) {
-            float scale = availableHeight / groupHeight;
-            iconSize *= scale;
-            gap *= scale;
+        int w = getWidth(), h = getHeight();
+        if (layoutCacheWidth != w || layoutCacheHeight != h || !symbolCaption.equals(layoutCacheMain)) {
+            layoutCacheWidth = w;
+            layoutCacheHeight = h;
+            layoutCacheMain = symbolCaption;
+            boolean pureEnterIcon = symbolIconResource == R.drawable.ic_key_enter;
+            float iconSize = dp(pureEnterIcon ? 22 : 21);
+            CAPTION_PAINT.setTypeface(theme.keyTypeface());
+            float textSp = (pureEnterIcon || symbolCaption.isEmpty()) ? 0 : Math.max(10, maxFont - 6);
             if (textSp > 0) {
-                textSp *= scale;
-                captionPaint.setTextSize(textSp * getResources().getDisplayMetrics().scaledDensity);
-                captionPaint.getFontMetrics(metrics);
-                captionHeight = metrics.descent - metrics.ascent;
+                CAPTION_PAINT.setTextSize(textSp * scaledDensity);
+                float maxTextWidth = Math.max(dp(24), w - dp(8));
+                while (CAPTION_PAINT.measureText(symbolCaption) > maxTextWidth && textSp > 10) {
+                    textSp -= 1;
+                    CAPTION_PAINT.setTextSize(textSp * scaledDensity);
+                }
             }
-            groupHeight = iconSize + gap + captionHeight;
+            CAPTION_PAINT.getFontMetrics(CAPTION_METRICS);
+            float captionHeight = textSp == 0 ? 0 : CAPTION_METRICS.descent - CAPTION_METRICS.ascent;
+            float gap = textSp == 0 ? 0 : dp(2);
+            float groupHeight = iconSize + gap + captionHeight;
+            float availableHeight = Math.max(dp(16), h - dp(6));
+            if (groupHeight > availableHeight && groupHeight > 0) {
+                float scale = availableHeight / groupHeight;
+                iconSize *= scale;
+                gap *= scale;
+                if (textSp > 0) {
+                    textSp *= scale;
+                    CAPTION_PAINT.setTextSize(textSp * scaledDensity);
+                    CAPTION_PAINT.getFontMetrics(CAPTION_METRICS);
+                    captionHeight = CAPTION_METRICS.descent - CAPTION_METRICS.ascent;
+                }
+                groupHeight = iconSize + gap + captionHeight;
+            }
+            float iconLeft = (w - iconSize) / 2f;
+            float groupTop = (h - groupHeight) / 2f;
+            cachedIconLeft = Math.round(iconLeft);
+            cachedIconTop = Math.round(groupTop);
+            cachedIconRight = Math.round(iconLeft + iconSize);
+            cachedIconBottom = Math.round(groupTop + iconSize);
+            icon.setBounds(cachedIconLeft, cachedIconTop, cachedIconRight, cachedIconBottom);
+            cachedCaptionTextPx = textSp > 0 ? textSp * scaledDensity : 0f;
+            cachedCaptionX = w / 2f;
+            cachedCaptionY = groupTop + iconSize + gap - CAPTION_METRICS.ascent;
+            cachedCaptionActionFace = false;
         }
-
-        float iconLeft = (getWidth() - iconSize) / 2f;
-        float groupTop = (getHeight() - groupHeight) / 2f;
-        icon.setBounds(Math.round(iconLeft), Math.round(groupTop),
-                Math.round(iconLeft + iconSize), Math.round(groupTop + iconSize));
         icon.draw(canvas);
-        if (textSp > 0) {
-            float baseline = groupTop + iconSize + gap - metrics.ascent;
-            canvas.drawText(symbolCaption, getWidth() / 2f, baseline, captionPaint);
+        if (cachedCaptionTextPx > 0f) {
+            CAPTION_PAINT.setTypeface(theme.keyTypeface());
+            CAPTION_PAINT.setColor(currentColor);
+            CAPTION_PAINT.setTextSize(cachedCaptionTextPx);
+            canvas.drawText(symbolCaption, cachedCaptionX, cachedCaptionY, CAPTION_PAINT);
         }
         canvas.restoreToCount(save);
     }
 
     private void drawCenteredEnterCaption(Canvas canvas) {
-        captionPaint.setColor(getCurrentTextColor());
-        captionPaint.setTypeface(theme.actionTypeface);
-        float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
-        float textSp = Math.max(13, Math.min(16, maxFont - 4));
-        captionPaint.setTextSize(textSp * scaledDensity);
-        float maxWidth = Math.max(dp(24), getWidth() - dp(10));
-        float measured = captionPaint.measureText(symbolCaption);
-        if (measured > maxWidth && measured > 0) {
-            captionPaint.setTextSize(captionPaint.getTextSize() * maxWidth / measured);
+        int w = getWidth(), h = getHeight();
+        if (layoutCacheWidth != w || layoutCacheHeight != h
+                || !symbolCaption.equals(layoutCacheMain) || !cachedCaptionActionFace) {
+            layoutCacheWidth = w;
+            layoutCacheHeight = h;
+            layoutCacheMain = symbolCaption;
+            cachedCaptionActionFace = true;
+            CAPTION_PAINT.setTypeface(theme.actionTypeface);
+            float textSp = Math.max(13, Math.min(16, maxFont - 4));
+            CAPTION_PAINT.setTextSize(textSp * scaledDensity);
+            float maxWidth = Math.max(dp(24), w - dp(10));
+            float measured = CAPTION_PAINT.measureText(symbolCaption);
+            if (measured > maxWidth && measured > 0) {
+                CAPTION_PAINT.setTextSize(CAPTION_PAINT.getTextSize() * maxWidth / measured);
+            }
+            CAPTION_PAINT.getFontMetrics(CAPTION_METRICS);
+            float availableHeight = Math.max(1, h - dp(6));
+            float textHeight = CAPTION_METRICS.descent - CAPTION_METRICS.ascent;
+            if (textHeight > availableHeight) {
+                CAPTION_PAINT.setTextSize(CAPTION_PAINT.getTextSize() * availableHeight / textHeight);
+                CAPTION_PAINT.getFontMetrics(CAPTION_METRICS);
+            }
+            cachedCaptionTextPx = CAPTION_PAINT.getTextSize();
+            cachedCaptionX = w / 2f;
+            cachedCaptionY = (h - CAPTION_METRICS.ascent - CAPTION_METRICS.descent) / 2f;
         }
-        captionPaint.getFontMetrics(captionMetrics);
-        float availableHeight = Math.max(1, getHeight() - dp(6));
-        float textHeight = captionMetrics.descent - captionMetrics.ascent;
-        if (textHeight > availableHeight) {
-            captionPaint.setTextSize(captionPaint.getTextSize() * availableHeight / textHeight);
-            captionPaint.getFontMetrics(captionMetrics);
-        }
-        float baseline = (getHeight() - captionMetrics.ascent - captionMetrics.descent) / 2f;
-        canvas.drawText(symbolCaption, getWidth() / 2f, baseline, captionPaint);
-        captionPaint.setTypeface(theme.keyTypeface());
+        CAPTION_PAINT.setColor(getCurrentTextColor());
+        CAPTION_PAINT.setTypeface(theme.actionTypeface);
+        CAPTION_PAINT.setTextSize(cachedCaptionTextPx);
+        canvas.drawText(symbolCaption, cachedCaptionX, cachedCaptionY, CAPTION_PAINT);
     }
 
     private void drawOpticalPunctuation(Canvas canvas, String text) {
-        primaryLabelPaint.setTypeface(getTypeface());
-        primaryLabelPaint.setTextAlign(Paint.Align.LEFT);
-        primaryLabelPaint.setColor(getCurrentTextColor());
-        float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
-        primaryLabelPaint.setTextSize(Math.min(maxFont, 21f) * scaledDensity);
-        primaryLabelPaint.getTextBounds(text, 0, text.length(), glyphBounds);
-        float x = (getWidth() - glyphBounds.width()) / 2f - glyphBounds.left;
-        float y = (getHeight() + glyphBounds.height()) / 2f - glyphBounds.bottom;
-        canvas.drawText(text, x, y, primaryLabelPaint);
+        int w = getWidth(), h = getHeight();
+        if (layoutCacheWidth != w || layoutCacheHeight != h || !text.equals(layoutCacheMain)) {
+            layoutCacheWidth = w;
+            layoutCacheHeight = h;
+            layoutCacheMain = text;
+            PRIMARY_LABEL_PAINT.setTypeface(getTypeface());
+            PRIMARY_LABEL_PAINT.setTextAlign(Paint.Align.LEFT);
+            cachedPrimaryTextPx = Math.min(maxFont, 21f) * scaledDensity;
+            PRIMARY_LABEL_PAINT.setTextSize(cachedPrimaryTextPx);
+            PRIMARY_LABEL_PAINT.getTextBounds(text, 0, text.length(), GLYPH_BOUNDS);
+            cachedPrimaryX = (w - GLYPH_BOUNDS.width()) / 2f - GLYPH_BOUNDS.left;
+            cachedPrimaryY = (h + GLYPH_BOUNDS.height()) / 2f - GLYPH_BOUNDS.bottom;
+        }
+        PRIMARY_LABEL_PAINT.setTypeface(getTypeface());
+        PRIMARY_LABEL_PAINT.setTextAlign(Paint.Align.LEFT);
+        PRIMARY_LABEL_PAINT.setColor(getCurrentTextColor());
+        PRIMARY_LABEL_PAINT.setTextSize(cachedPrimaryTextPx);
+        canvas.drawText(text, cachedPrimaryX, cachedPrimaryY, PRIMARY_LABEL_PAINT);
     }
 
     private void drawKeyLabels(Canvas canvas) {
         boolean stacked = !primaryLabel.isEmpty();
         String main = stacked ? primaryLabel : letterLabel == null ? label : letterLabel;
         String hint = secondaryLabelVisible ? (stacked ? secondaryLabel : swipeUpHint) : "";
-        primaryLabelPaint.setTypeface(getTypeface());
-        primaryLabelPaint.setTextAlign(Paint.Align.CENTER);
-        secondaryLabelPaint.setTextAlign(Paint.Align.CENTER);
-        primaryLabelPaint.setColor(getCurrentTextColor());
-        secondaryLabelPaint.setColor(secondaryLabelColor);
-        float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
-
-        if (!stacked) {
-            // QWERTY keys: lock the main letter onto a steady horizontal baseline across the row,
-            // and pin the swipe-up hint neatly in the top-right corner without pushing the letter down.
-            primaryLabelPaint.setTextSize(maxFont * scaledDensity);
-            float horizontalInset = dp(4);
-            float availableWidth = Math.max(1, getWidth() - horizontalInset * 2);
-            float mainWidth = primaryLabelPaint.measureText(main);
-            if (mainWidth > availableWidth) {
-                primaryLabelPaint.setTextSize(primaryLabelPaint.getTextSize() * availableWidth / mainWidth);
-            }
-            primaryLabelPaint.getFontMetrics(primaryMetrics);
-            float availableHeight = Math.max(1, getHeight() - dp(10));
-            float mainHeight = primaryMetrics.descent - primaryMetrics.ascent;
-            if (mainHeight > availableHeight) {
-                primaryLabelPaint.setTextSize(primaryLabelPaint.getTextSize() * availableHeight / mainHeight);
-                primaryLabelPaint.getFontMetrics(primaryMetrics);
-            }
-            if (isOpticalPunctuation(main)) {
-                primaryLabelPaint.setTextAlign(Paint.Align.LEFT);
-                primaryLabelPaint.getTextBounds(main, 0, main.length(), glyphBounds);
-                float x = (getWidth() - glyphBounds.width()) / 2f - glyphBounds.left;
-                float y = (getHeight() + glyphBounds.height()) / 2f - glyphBounds.bottom;
-                canvas.drawText(main, x, y, primaryLabelPaint);
+        int w = getWidth(), h = getHeight();
+        if (layoutCacheWidth != w || layoutCacheHeight != h
+                || !main.equals(layoutCacheMain) || !hint.equals(layoutCacheHint)) {
+            layoutCacheWidth = w;
+            layoutCacheHeight = h;
+            layoutCacheMain = main;
+            layoutCacheHint = hint;
+            PRIMARY_LABEL_PAINT.setTypeface(getTypeface());
+            if (!stacked) {
+                // QWERTY keys: lock the main letter onto a steady horizontal baseline across the row,
+                // and pin the swipe-up hint neatly in the top-right corner without pushing the letter down.
+                PRIMARY_LABEL_PAINT.setTextSize(maxFont * scaledDensity);
+                float horizontalInset = dp(4);
+                float availableWidth = Math.max(1, w - horizontalInset * 2);
+                float mainWidth = PRIMARY_LABEL_PAINT.measureText(main);
+                if (mainWidth > availableWidth) {
+                    PRIMARY_LABEL_PAINT.setTextSize(PRIMARY_LABEL_PAINT.getTextSize() * availableWidth / mainWidth);
+                }
+                PRIMARY_LABEL_PAINT.getFontMetrics(PRIMARY_METRICS);
+                float availableHeight = Math.max(1, h - dp(10));
+                float mainHeight = PRIMARY_METRICS.descent - PRIMARY_METRICS.ascent;
+                if (mainHeight > availableHeight) {
+                    PRIMARY_LABEL_PAINT.setTextSize(PRIMARY_LABEL_PAINT.getTextSize() * availableHeight / mainHeight);
+                    PRIMARY_LABEL_PAINT.getFontMetrics(PRIMARY_METRICS);
+                }
+                cachedPrimaryTextPx = PRIMARY_LABEL_PAINT.getTextSize();
+                if (isOpticalPunctuation(main)) {
+                    layoutCachePrimaryLeftAlign = true;
+                    PRIMARY_LABEL_PAINT.setTextAlign(Paint.Align.LEFT);
+                    PRIMARY_LABEL_PAINT.getTextBounds(main, 0, main.length(), GLYPH_BOUNDS);
+                    cachedPrimaryX = (w - GLYPH_BOUNDS.width()) / 2f - GLYPH_BOUNDS.left;
+                    cachedPrimaryY = (h + GLYPH_BOUNDS.height()) / 2f - GLYPH_BOUNDS.bottom;
+                } else {
+                    layoutCachePrimaryLeftAlign = false;
+                    cachedPrimaryX = w / 2f;
+                    cachedPrimaryY = (h - PRIMARY_METRICS.ascent - PRIMARY_METRICS.descent) / 2f;
+                }
+                if (!hint.isEmpty()) {
+                    cachedSecondaryTextPx = 9.5f * scaledDensity;
+                    SECONDARY_LABEL_PAINT.setTextSize(cachedSecondaryTextPx);
+                    SECONDARY_LABEL_PAINT.getFontMetrics(SECONDARY_METRICS);
+                    cachedSecondaryRightAlign = true;
+                    cachedSecondaryX = w - dpFloat(4.5f);
+                    cachedSecondaryY = dpFloat(3.5f) - SECONDARY_METRICS.ascent;
+                } else {
+                    cachedSecondaryTextPx = 0f;
+                }
             } else {
-                float baseline = (getHeight() - primaryMetrics.ascent - primaryMetrics.descent) / 2f;
-                canvas.drawText(main, getWidth() / 2f, baseline, primaryLabelPaint);
+                // Stacked keys (e.g., 9-key "2\nABC" or Shuangpin): refined two-tier hierarchy.
+                layoutCachePrimaryLeftAlign = false;
+                cachedSecondaryRightAlign = false;
+                float mainSp = main.length() >= 3 ? Math.min(maxFont * 0.88f, 17f) : maxFont;
+                PRIMARY_LABEL_PAINT.setTextSize(mainSp * scaledDensity);
+                SECONDARY_LABEL_PAINT.setTextSize(Math.max(9f, Math.min(10.5f, maxFont * 0.50f)) * scaledDensity);
+                float horizontalInset = dp(6);
+                float availableWidth = Math.max(1, w - horizontalInset * 2);
+                float widest = Math.max(PRIMARY_LABEL_PAINT.measureText(main),
+                        hint.isEmpty() ? 0f : SECONDARY_LABEL_PAINT.measureText(hint));
+                if (widest > availableWidth) {
+                    float scale = availableWidth / widest;
+                    PRIMARY_LABEL_PAINT.setTextSize(PRIMARY_LABEL_PAINT.getTextSize() * scale);
+                    SECONDARY_LABEL_PAINT.setTextSize(SECONDARY_LABEL_PAINT.getTextSize() * scale);
+                }
+                PRIMARY_LABEL_PAINT.getFontMetrics(PRIMARY_METRICS);
+                if (hint.isEmpty()) {
+                    float availableHeight = Math.max(1, h - dp(12));
+                    float mainHeight = PRIMARY_METRICS.descent - PRIMARY_METRICS.ascent;
+                    if (mainHeight > availableHeight) {
+                        PRIMARY_LABEL_PAINT.setTextSize(PRIMARY_LABEL_PAINT.getTextSize() * availableHeight / mainHeight);
+                        PRIMARY_LABEL_PAINT.getFontMetrics(PRIMARY_METRICS);
+                    }
+                    cachedPrimaryTextPx = PRIMARY_LABEL_PAINT.getTextSize();
+                    cachedPrimaryX = w / 2f;
+                    cachedPrimaryY = (h - PRIMARY_METRICS.ascent - PRIMARY_METRICS.descent) / 2f;
+                    cachedSecondaryTextPx = 0f;
+                } else {
+                    SECONDARY_LABEL_PAINT.getFontMetrics(SECONDARY_METRICS);
+                    float mainHeight = PRIMARY_METRICS.descent - PRIMARY_METRICS.ascent;
+                    float hintHeight = SECONDARY_METRICS.descent - SECONDARY_METRICS.ascent;
+                    float gap = dpFloat(2.5f);
+                    float groupHeight = hintHeight + gap + mainHeight;
+                    float availableHeight = Math.max(1, h - dp(12));
+                    if (groupHeight > availableHeight) {
+                        float scale = availableHeight / groupHeight;
+                        PRIMARY_LABEL_PAINT.setTextSize(PRIMARY_LABEL_PAINT.getTextSize() * scale);
+                        SECONDARY_LABEL_PAINT.setTextSize(SECONDARY_LABEL_PAINT.getTextSize() * scale);
+                        gap *= scale;
+                        PRIMARY_LABEL_PAINT.getFontMetrics(PRIMARY_METRICS);
+                        SECONDARY_LABEL_PAINT.getFontMetrics(SECONDARY_METRICS);
+                        mainHeight = PRIMARY_METRICS.descent - PRIMARY_METRICS.ascent;
+                        hintHeight = SECONDARY_METRICS.descent - SECONDARY_METRICS.ascent;
+                        groupHeight = hintHeight + gap + mainHeight;
+                    }
+                    float top = (h - groupHeight) / 2f;
+                    cachedPrimaryTextPx = PRIMARY_LABEL_PAINT.getTextSize();
+                    cachedPrimaryX = w / 2f;
+                    cachedPrimaryY = top + hintHeight + gap - PRIMARY_METRICS.ascent;
+                    cachedSecondaryTextPx = SECONDARY_LABEL_PAINT.getTextSize();
+                    cachedSecondaryX = w / 2f;
+                    cachedSecondaryY = top - SECONDARY_METRICS.ascent;
+                }
             }
-            if (!hint.isEmpty()) {
-                secondaryLabelPaint.setTextSize(9.5f * scaledDensity);
-                secondaryLabelPaint.setTextAlign(Paint.Align.RIGHT);
-                secondaryLabelPaint.getFontMetrics(secondaryMetrics);
-                float hintX = getWidth() - dpFloat(4.5f);
-                float hintBaseline = dpFloat(3.5f) - secondaryMetrics.ascent;
-                canvas.drawText(hint, hintX, hintBaseline, secondaryLabelPaint);
-            }
-            return;
         }
-
-        // Stacked keys (e.g., 9-key "2\nABC" or Shuangpin): refined two-tier hierarchy.
-        float mainSp = main.length() >= 3 ? Math.min(maxFont * 0.88f, 17f) : maxFont;
-        primaryLabelPaint.setTextSize(mainSp * scaledDensity);
-        secondaryLabelPaint.setTextSize(Math.max(9f, Math.min(10.5f, maxFont * 0.50f)) * scaledDensity);
-        float horizontalInset = dp(6);
-        float availableWidth = Math.max(1, getWidth() - horizontalInset * 2);
-        float widest = Math.max(primaryLabelPaint.measureText(main), secondaryLabelPaint.measureText(hint));
-        if (widest > availableWidth) {
-            float scale = availableWidth / widest;
-            primaryLabelPaint.setTextSize(primaryLabelPaint.getTextSize() * scale);
-            secondaryLabelPaint.setTextSize(secondaryLabelPaint.getTextSize() * scale);
+        PRIMARY_LABEL_PAINT.setTypeface(getTypeface());
+        PRIMARY_LABEL_PAINT.setTextAlign(layoutCachePrimaryLeftAlign ? Paint.Align.LEFT : Paint.Align.CENTER);
+        PRIMARY_LABEL_PAINT.setColor(getCurrentTextColor());
+        PRIMARY_LABEL_PAINT.setTextSize(cachedPrimaryTextPx);
+        canvas.drawText(main, cachedPrimaryX, cachedPrimaryY, PRIMARY_LABEL_PAINT);
+        if (cachedSecondaryTextPx > 0f && !hint.isEmpty()) {
+            SECONDARY_LABEL_PAINT.setTextAlign(cachedSecondaryRightAlign ? Paint.Align.RIGHT : Paint.Align.CENTER);
+            SECONDARY_LABEL_PAINT.setColor(secondaryLabelColor);
+            SECONDARY_LABEL_PAINT.setTextSize(cachedSecondaryTextPx);
+            canvas.drawText(hint, cachedSecondaryX, cachedSecondaryY, SECONDARY_LABEL_PAINT);
         }
-        primaryLabelPaint.getFontMetrics(primaryMetrics);
-        if (hint.isEmpty()) {
-            float availableHeight = Math.max(1, getHeight() - dp(12));
-            float mainHeight = primaryMetrics.descent - primaryMetrics.ascent;
-            if (mainHeight > availableHeight) {
-                primaryLabelPaint.setTextSize(primaryLabelPaint.getTextSize() * availableHeight / mainHeight);
-                primaryLabelPaint.getFontMetrics(primaryMetrics);
-            }
-            canvas.drawText(main, getWidth() / 2f,
-                    (getHeight() - primaryMetrics.ascent - primaryMetrics.descent) / 2f, primaryLabelPaint);
-            return;
-        }
-        secondaryLabelPaint.getFontMetrics(secondaryMetrics);
-        float mainHeight = primaryMetrics.descent - primaryMetrics.ascent;
-        float hintHeight = secondaryMetrics.descent - secondaryMetrics.ascent;
-        float gap = dpFloat(2.5f);
-        float groupHeight = hintHeight + gap + mainHeight;
-        float availableHeight = Math.max(1, getHeight() - dp(12));
-        if (groupHeight > availableHeight) {
-            float scale = availableHeight / groupHeight;
-            primaryLabelPaint.setTextSize(primaryLabelPaint.getTextSize() * scale);
-            secondaryLabelPaint.setTextSize(secondaryLabelPaint.getTextSize() * scale);
-            gap *= scale;
-            primaryLabelPaint.getFontMetrics(primaryMetrics);
-            secondaryLabelPaint.getFontMetrics(secondaryMetrics);
-            mainHeight = primaryMetrics.descent - primaryMetrics.ascent;
-            hintHeight = secondaryMetrics.descent - secondaryMetrics.ascent;
-            groupHeight = hintHeight + gap + mainHeight;
-        }
-        float top = (getHeight() - groupHeight) / 2f;
-        canvas.drawText(hint, getWidth() / 2f, top - secondaryMetrics.ascent, secondaryLabelPaint);
-        canvas.drawText(main, getWidth() / 2f,
-                top + hintHeight + gap - primaryMetrics.ascent, primaryLabelPaint);
     }
 
     private String symbolDescription(String value) {
@@ -506,11 +596,12 @@ public final class KeyButton extends Button {
         setTextColor(KeyboardTheme.readableText(theme.accent, surface));
     }
 
-    private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
-    private float dpFloat(float value) { return value * getResources().getDisplayMetrics().density; }
+    private int dp(int value) { return (int) (value * density + 0.5f); }
+    private float dpFloat(float value) { return value * density; }
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        invalidateDrawLayoutCache();
         if (w <= 0 || label.isEmpty()) return;
         if (symbolIconResource != 0 || opticalPunctuation) return;
         if (!primaryLabel.isEmpty() || !swipeUpHint.isEmpty()) return;
@@ -520,16 +611,15 @@ public final class KeyButton extends Button {
         else if (label.indexOf(' ') >= 0) target = Math.max(11, maxFont - 5);
         else if (label.length() > 1) target = Math.max(11, maxFont - 5);
         float available = Math.max(dp(12), w - getPaddingLeft() - getPaddingRight() - dp(6));
-        android.graphics.Paint measure = new android.graphics.Paint(getPaint());
-        float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
-        measure.setTextSize(target * scaledDensity);
-        Paint.FontMetrics metrics = measure.getFontMetrics();
-        float measuredHeight = metrics.descent - metrics.ascent;
+        PRIMARY_LABEL_PAINT.set(getPaint());
+        PRIMARY_LABEL_PAINT.setTextSize(target * scaledDensity);
+        PRIMARY_LABEL_PAINT.getFontMetrics(PRIMARY_METRICS);
+        float measuredHeight = PRIMARY_METRICS.descent - PRIMARY_METRICS.ascent;
         float availableHeight = Math.max(dp(10), h - getPaddingTop() - getPaddingBottom() - dp(4));
         if (measuredHeight > availableHeight)
             target = Math.max(10, target * availableHeight / measuredHeight);
-        measure.setTextSize(target * scaledDensity);
-        float measured = measure.measureText(label);
+        PRIMARY_LABEL_PAINT.setTextSize(target * scaledDensity);
+        float measured = PRIMARY_LABEL_PAINT.measureText(label);
         if (measured > available && measured > 0) target = Math.max(10, target * available / measured);
         if (target > 0) setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, target);
     }

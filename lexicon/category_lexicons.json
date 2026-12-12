@@ -603,20 +603,20 @@
       "group": "通用补充",
       "default_enabled": false,
       "frequency_basis": "分层排序优先级；非实测用户词频",
-      "rows": 25013,
-      "sha256": "96f8daef96805d5b4a8a40ddf436b4d810277b936b2c45c5aaf5ac40ae85ea53",
+      "rows": 24986,
+      "sha256": "e28ba4ea45b9a9e10b9cd8f2a3b51b6de3624b7925fa56fac0ab40c193e1e71a",
       "score_min": 2000,
       "score_max": 6103,
       "score_tiers": {
         "7500-10000": 0,
         "5000-7499": 39,
-        "2500-4999": 24961,
+        "2500-4999": 24934,
         "100-2499": 13,
         "1-99": 0
       }
     }
   ],
   "category_count": 26,
-  "category_rows": 472482,
+  "category_rows": 472455,
   "default_enabled_count": 12
 }

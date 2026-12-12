@@ -31,6 +31,7 @@ impl Kind {
     }
 }
 
+#[derive(Clone)]
 pub enum EdgeIds<'a> {
     Single(u16),
     Slice(&'a [u16]),
@@ -75,11 +76,13 @@ impl<'a> EdgeIds<'a> {
     }
 }
 
+#[derive(Clone)]
 pub enum EdgeText {
     Span(usize, usize),
     Owned(String),
 }
 
+#[derive(Clone)]
 pub struct Edge<'a> {
     pub to: usize,
     pub ids: EdgeIds<'a>,
@@ -132,10 +135,31 @@ impl<'a> Graph<'a> {
     }
 
     pub fn build(syl: &'a Syllables, raw: &str, numeric: bool, parts: Option<Vec<Part>>, opt: Options) -> Graph<'a> {
+        Self::build_incremental(syl, raw, numeric, parts, opt, None)
+    }
+
+    pub(crate) fn build_incremental(syl: &'a Syllables, raw: &str, numeric: bool, parts: Option<Vec<Part>>,
+        opt: Options, previous: Option<(&str, &[Vec<Edge<'static>>])>) -> Graph<'a> {
         let lower = raw.to_ascii_lowercase();
         let bytes = lower.as_bytes();
         let len = bytes.len();
         let start = Graph::skip(bytes, 0);
+        // Unlocked uninterrupted input: only the last syllable window can change.
+        // Separators can redirect prior edges, so rebuild those graphs normally.
+        if parts.is_none() && !bytes.contains(&b'\'') {
+            if let Some((old, rows)) = previous.filter(|(old, _)| !old.as_bytes().contains(&b'\'')) {
+                let common = bytes.iter().zip(old.as_bytes()).take_while(|(a,b)| a == b).count();
+                let reuse = if lower == old { len } else { common.saturating_sub(MAX_SYLLABLE_LEN) };
+                if reuse > 0 && reuse <= rows.len() {
+                    let mut out: Vec<Vec<Edge<'a>>> = Vec::with_capacity(len + 1);
+                    out.extend(rows[..reuse].iter().cloned());
+                    out.resize_with(len + 1, Vec::new);
+                    let mut g = Graph { len, start, numeric, raw: lower, out };
+                    g.raw_part(syl, reuse, len, opt);
+                    return g;
+                }
+            }
+        }
         let parts = parts.unwrap_or_else(|| {
             let mut v = Vec::new();
             let mut at = 0;
@@ -189,6 +213,18 @@ impl<'a> Graph<'a> {
         g
     }
 
+    // Cache owned ids only. No edge may borrow from the engine after a query.
+    pub(crate) fn owned_rows(&self) -> Vec<Vec<Edge<'static>>> {
+        if self.len > 128 || self.len < 8 || self.raw.as_bytes().contains(&b'\'') { return Vec::new(); }
+        self.out.iter().map(|row| row.iter().map(|e| Edge {
+            to: e.to, kind: e.kind, text: e.text.clone(),
+            ids: match &e.ids {
+                EdgeIds::Single(id) => EdgeIds::Single(*id),
+                ids => EdgeIds::Owned(ids.as_slice().to_vec()),
+            },
+        }).collect()).collect()
+    }
+
     fn push(&mut self, start: usize, end: usize, ids: EdgeIds<'a>, kind: Kind, text: EdgeText) {
         if start >= end || end > self.len || ids.is_empty() {
             return;
@@ -213,7 +249,11 @@ impl<'a> Graph<'a> {
                         Vec::new()
                     };
                     let others = syl.letter_prefix_others(text);
-                    let is_abbr = opt.abbreviations && is_initial(text) && (text.len() == 1 || opt.double_initials);
+                    // Vowel initials can coexist with the ordinary full syllable (an -> ai ni).
+                    let vowel = (2..=3).contains(&self.len) && start == 0 && end == self.len
+                        && matches!(text, "a" | "e" | "o");
+                    let is_abbr = opt.abbreviations && (vowel
+                        || is_initial(text) && (text.len() == 1 || opt.double_initials));
                     let j = i + len;
                     if let Some(id) = own {
                         if opt.full {

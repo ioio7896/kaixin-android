@@ -31,3 +31,27 @@
 战略规划	zhan lve gui hua	6400
 投资策略	tou zi ce lve	6100
 忒多了	tei duo le	5400
+# 日常聊天和办公用语，使用完整读音，不自动拆分或扩展短词。
+下午好	xia wu hao	7700
+晚上好	wan shang hao	8200
+吃了吗	chi le ma	7800
+睡了吗	shui le ma	7700
+在干嘛	zai gan ma	8400
+有空吗	you kong ma	8000
+几点了	ji dian le	7800
+在哪儿	zai na er	7700
+你先忙	ni xian mang	7600
+不用了	bu yong le	8100
+知道了	zhi dao le	8500
+收到了	shou dao le	8400
+看到了	kan dao le	8100
+没事吧	mei shi ba	7500
+没事的	mei shi de	7600
+辛苦啦	xin ku la	7300
+我到了	wo dao le	8100
+快到了	kuai dao le	8200
+明天见	ming tian jian	8100
+下次见	xia ci jian	7900
+下期见	xia qi jian	6700
+开大会	kai da hui	7000
+工作日程	gong zuo ri cheng	6800

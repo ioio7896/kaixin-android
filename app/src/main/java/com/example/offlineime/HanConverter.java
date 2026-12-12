@@ -32,8 +32,17 @@ final class HanConverter {
 
     /** Returns replacements in input order, with null for words that stay the same. */
     String[] toTraditionalBatch(String[] words) {
+        return convertBatch(words, true);
+    }
+
+    /** Returns simplified replacements in input order, with null for words that stay the same. */
+    String[] toSimplifiedBatch(String[] words) {
+        return convertBatch(words, false);
+    }
+
+    private String[] convertBatch(String[] words, boolean traditional) {
         QueryWork.check();
-        String[] converted = PinyinDictionary.convertHanBatchNative(words);
+        String[] converted = PinyinDictionary.convertHanBatchNative(words, traditional);
         QueryWork.check();
         if (converted != null && converted.length == words.length) return converted;
         return new String[words.length];

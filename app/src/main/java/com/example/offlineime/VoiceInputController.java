@@ -257,7 +257,7 @@ final class VoiceInputController implements AutoCloseable {
         }
     }
 
-    private AudioFocusRequest requestTransientAudioFocus(AudioManager audioManager) {
+    private AudioFocusRequest requestTransientAudioFocus(AudioManager audioManager, Session session) {
         if (audioManager == null) return null;
         try {
             AudioFocusRequest request = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
@@ -266,7 +266,12 @@ final class VoiceInputController implements AutoCloseable {
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build())
                     .setAcceptsDelayedFocusGain(false)
-                    .setOnAudioFocusChangeListener(focusChange -> { })
+                    .setOnAudioFocusChangeListener(focusChange -> {
+                        if (focusChange == AudioManager.AUDIOFOCUS_LOSS
+                                || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                            interruptCapture(session, "录音被其他应用中断");
+                        }
+                    })
                     .build();
             int granted = audioManager.requestAudioFocus(request);
             return granted == AudioManager.AUDIOFOCUS_REQUEST_GRANTED ? request : null;
@@ -422,7 +427,7 @@ final class VoiceInputController implements AutoCloseable {
 
             // Request transient audio focus and open the microphone BEFORE loading the model so
             // opening syllables are buffered immediately instead of dropped during cold start.
-            focusRequest = requestTransientAudioFocus(audioManager);
+            focusRequest = requestTransientAudioFocus(audioManager, session);
             recorder = openRecorder();
             synchronized (session) {
                 if (session.canceled) return;

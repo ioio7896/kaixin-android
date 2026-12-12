@@ -41,6 +41,55 @@ final class ClipboardPanel extends LinearLayout {
     private final java.util.function.BooleanSupplier expandedState;
     private final Runnable toggleExpanded;
     private android.widget.ImageButton expandButton;
+    private ScrollView contentScroll;
+    private android.widget.ListView historyList;
+    private int firstRow, firstTop;
+    private String historyContext="";
+    private void addClipTools(boolean selecting,int count) {
+        HorizontalScrollView scroll=new HorizontalScrollView(getContext());
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout tools=new LinearLayout(getContext());
+        if (selecting) {
+            for (String order:new String[]{"选择","时间"}) {
+                TextView button=new TextView(getContext());
+                button.setText(getContext().getString(R.string.clipboard_merge_order,order));
+                button.setTextSize(13); button.setTextColor(theme.accent);
+                button.setGravity(Gravity.CENTER); button.setPadding(dp(12),0,dp(12),0);
+                button.setOnClickListener(v->{
+                    RoundedCardPopup menu=RoundedCardPopup.keyboard(getContext(),"选择分隔符",theme);
+                    for (String sep:new String[]{"换行","空格","逗号","无间隔","自定义"})
+                        menu.item(sep,null,null,false,false,()->callback.onKey("剪贴工具:合并"+order+sep));
+                    menus.accept(v,menu);
+                });
+                tools.addView(button,new LayoutParams(-2,dp(36)));
+            }
+        } else {
+            OfflineImeService service=(OfflineImeService)getContext();
+            addPanelTextAction(tools,service.clipPaused()?"恢复记录":"暂停记录", "剪贴工具:暂停0");
+            if (!service.clipPaused()) tools.getChildAt(0).setOnClickListener(v->{
+                RoundedCardPopup menu=RoundedCardPopup.keyboard(getContext(),"暂停记录",theme);
+                for (int minutes:new int[]{5,30,-1})
+                    menu.item(minutes<0?"至下次解锁":minutes+" 分钟",null,null,false,false,
+                            ()->callback.onKey("剪贴工具:暂停"+minutes));
+                menus.accept(v,menu);
+            });
+            addPanelTextAction(tools,renderSettings.getBoolean("clipboard_continuous",false)?"连续 ✓":"连续粘贴","剪贴工具:连续");
+            addPanelTextAction(tools,"顺序粘贴","剪贴工具:顺序",count>0);
+            addPanelTextAction(tools,"倒序粘贴","剪贴工具:倒序",count>0);
+            addPanelTextAction(tools,"清除最近一小时","剪贴工具:一小时");
+            TextView stats=new TextView(getContext());
+            stats.setText(getContext().getString(R.string.clipboard_stats,count)); stats.setTextSize(12); stats.setTextColor(theme.text);
+            stats.setGravity(Gravity.CENTER); stats.setPadding(dp(8),0,dp(8),0);
+            tools.addView(stats,new LayoutParams(-2,dp(36)));
+        }
+        scroll.addView(tools);
+        addView(scroll,new LayoutParams(-1,dp(36)));
+    }
+    private String lastScrollContext = "";
+    private long styleRevision = -1;
+
+    long styleRevision() { return styleRevision; }
+    void setStyleRevision(long revision) { styleRevision = revision; }
 
     public ClipboardPanel(Context context) {
         this(context, KeyboardView.requireService(context), KeyboardTheme.from(context, false),
@@ -64,8 +113,17 @@ final class ClipboardPanel extends LinearLayout {
     public void showClipboardHistory(List<ClipboardHistoryStore.Entry> values, String filter,
                                     String query, boolean confirmingClear, boolean undoAvailable,
                                     boolean multiSelect, Set<String> selected) {
+        if (historyList!=null && historyList.getChildCount()>0) {
+            firstRow=historyList.getFirstVisiblePosition();
+            firstTop=historyList.getChildAt(0).getTop();
+        }
+        String scrollContext = "history:" + filter + ":" + (query == null ? "" : query);
+        int savedScrollY = contentScroll != null && scrollContext.equals(lastScrollContext)
+                ? contentScroll.getScrollY() : 0;
+        lastScrollContext = scrollContext;
         removeAllViews();
         expandButton = null;
+        contentScroll = null;
         boolean empty = values == null || values.isEmpty();
         boolean searching = query != null && !query.isEmpty();
         boolean twoCol = isTwoColumnEnabled();
@@ -82,7 +140,7 @@ final class ClipboardPanel extends LinearLayout {
         if (multiSelect) {
             addPanelTextAction(header, "删除(" + selected.size() + ")", "删除所选剪贴板", !selected.isEmpty());
             addPanelTextAction(header, "完成", "退出剪贴板多选");
-        } else if (undoAvailable) addPanelTextAction(header, "撤销清空", "撤销清空剪贴板");
+        } else if (undoAvailable) addPanelTextAction(header, "撤销删除", "撤销清空剪贴板");
         else if (confirmingClear) {
             addPanelTextAction(header, "确定清空", "确认清空剪贴板");
             addPanelTextAction(header, "取消", "取消清空剪贴板");
@@ -99,12 +157,12 @@ final class ClipboardPanel extends LinearLayout {
         addExpandToggle(header);
         addView(header, new LayoutParams(-1, dp(HEADER_HEIGHT_DP)));
 
-        ScrollView scroll = new ScrollView(getContext());
-        scroll.setFillViewport(true);
-        scroll.setVerticalScrollBarEnabled(true);
-        LinearLayout list = new LinearLayout(getContext());
+        addClipTools(multiSelect,values==null?0:values.size());
+        if (!historyContext.equals(scrollContext)) { firstRow=0; firstTop=0; }
+        historyContext=scrollContext;
+        historyList=null;
+        LinearLayout list=new LinearLayout(getContext());
         list.setOrientation(VERTICAL);
-        list.setPadding(dp(6), dp(2), dp(6), dp(4));
         if (empty) {
             list.setGravity(Gravity.CENTER);
             String title = searching ? "没有匹配的剪贴板内容"
@@ -113,44 +171,54 @@ final class ClipboardPanel extends LinearLayout {
             String hint = searching ? "试试其他关键词，或清除搜索"
                     : "pinned".equals(filter) ? "长按内容卡片，可固定常用文字"
                     : "复制文字后，打开剪贴板即可查看";
-            addClipboardEmptyState(list, title, hint);
-        } else {
-            if (!twoCol) {
-                for (int i = 0; i < values.size(); i++) {
-                    ClipboardHistoryStore.Entry entry = values.get(i);
-                    addClipboardRow(list, entry, i, multiSelect, selected.contains(entry.text), false);
-                }
-            } else {
-                for (int i = 0; i < values.size(); i += 2) {
-                    LinearLayout pair = new LinearLayout(getContext());
-                    pair.setOrientation(HORIZONTAL);
-                    LinearLayout left = new LinearLayout(getContext());
-                    left.setOrientation(VERTICAL);
-                    ClipboardHistoryStore.Entry first = values.get(i);
-                    addClipboardRow(left, first, i, multiSelect, selected.contains(first.text), true);
-                    LayoutParams lpLeft = new LayoutParams(0, -2, 1f);
-                    lpLeft.setMargins(0, 0, dp(3), 0);
-                    pair.addView(left, lpLeft);
-                    LinearLayout right = new LinearLayout(getContext());
-                    right.setOrientation(VERTICAL);
-                    if (i + 1 < values.size()) {
-                        ClipboardHistoryStore.Entry second = values.get(i + 1);
-                        addClipboardRow(right, second, i + 1, multiSelect, selected.contains(second.text), true);
-                    }
-                    LayoutParams lpRight = new LayoutParams(0, -2, 1f);
-                    lpRight.setMargins(dp(3), 0, 0, 0);
-                    pair.addView(right, lpRight);
-                    list.addView(pair, new LayoutParams(-1, -2));
-                }
-            }
+            addClipboardEmptyState(list,title,hint);
+            addView(list,new LayoutParams(-1,0,1f));
+            return;
         }
-        scroll.addView(list, new ScrollView.LayoutParams(-1, -2));
-        addView(scroll, new LayoutParams(-1, 0, 1f));
+        historyList=new android.widget.ListView(getContext());
+        historyList.setDivider(null);
+        historyList.setPadding(dp(6),dp(2),dp(6),dp(4));
+        final int columns=twoCol?2:1;
+        historyList.setAdapter(new android.widget.BaseAdapter() {
+            public int getCount() { return (values.size()+columns-1)/columns; }
+            public Object getItem(int i) { return values.get(i*columns); }
+            public long getItemId(int i) { return i; }
+            public View getView(int position,View recycled,ViewGroup parent) {
+                LinearLayout pair=recycled==null?new LinearLayout(getContext()):(LinearLayout)recycled;
+                pair.removeAllViews();
+                for (int col=0;col<columns;col++) {
+                    int i=position*columns+col;
+                    LinearLayout cell=new LinearLayout(getContext());
+                    cell.setOrientation(VERTICAL);
+                    if (i<values.size()) {
+                        ClipboardHistoryStore.Entry e=values.get(i);
+                        addClipboardRow(cell,e,i,multiSelect,selected.contains(e.text),twoCol);
+                    }
+                    LayoutParams params=new LayoutParams(0,-2,1f);
+                    if (twoCol) params.setMargins(col==1?dp(3):0,0,col==0?dp(3):0,0);
+                    pair.addView(cell,params);
+                }
+                return pair;
+            }
+        });
+        addView(historyList,new LayoutParams(-1,0,1f));
+        historyList.setSelectionFromTop(firstRow,firstTop);
+        if (!scrollContext.equals(lastAnimated)) {
+            historyList.setAlpha(0.6f);
+            historyList.animate().alpha(1f).setDuration(110).start();
+            lastAnimated=scrollContext;
+        }
     }
+    private String lastAnimated="";
 
     public void showQuickPhrases(List<QuickPhraseStore.Entry> phrases, String status) {
+        String scrollContext = "phrases";
+        int savedScrollY = contentScroll != null && scrollContext.equals(lastScrollContext)
+                ? contentScroll.getScrollY() : 0;
+        lastScrollContext = scrollContext;
         removeAllViews();
         expandButton = null;
+        contentScroll = null;
         boolean twoCol = isTwoColumnEnabled();
         LinearLayout header = clipboardHeader("快捷短语");
         if (canTwoColumn()) addColumnToggle(header, twoCol, () -> showQuickPhrases(phrases, status));
@@ -191,7 +259,12 @@ final class ClipboardPanel extends LinearLayout {
             }
         }
         scroll.addView(list, new ScrollView.LayoutParams(-1, -2));
+        contentScroll = scroll;
         addView(scroll, new LayoutParams(-1, 0, 1f));
+        if (savedScrollY > 0) {
+            final int restoreY = savedScrollY;
+            scroll.post(() -> scroll.scrollTo(0, restoreY));
+        }
     }
 
     private boolean canTwoColumn() {
@@ -294,7 +367,16 @@ final class ClipboardPanel extends LinearLayout {
         addClipboardFilter(filters, "全部", "all", selected);
         addClipboardFilter(filters, "固定", "pinned", selected);
         addClipboardFilter(filters, "最近", "recent", selected);
+        if (renderSettings.getBoolean("clipboard_categories",true))
+            for (String label:new String[]{"文本","链接","电话","邮箱","数字","地址","长文本"})
+                addClipboardFilter(filters,label,label,selected);
         scroll.addView(filters, new HorizontalScrollView.LayoutParams(-2, -1));
+        scroll.post(()->{
+            for (int i=0;i<filters.getChildCount();i++) {
+                View tab=filters.getChildAt(i);
+                if (selected.equals(tab.getTag())) scroll.scrollTo(Math.max(0,tab.getLeft()-dp(28)),0);
+            }
+        });
         header.addView(scroll, new LayoutParams(0, -1, 1f));
     }
 
@@ -382,6 +464,7 @@ final class ClipboardPanel extends LinearLayout {
 
     private void addClipboardFilter(LinearLayout row, String label, String value, String active) {
         TextView tab = new TextView(getContext());
+        tab.setTag(value);
         boolean selected = value.equals(active);
         tab.setText(label);
         tab.setTextSize(13);
@@ -436,9 +519,9 @@ final class ClipboardPanel extends LinearLayout {
         explanation.setPadding(dp(16), dp(8), dp(16), dp(8));
         addClipboardEmptyState(explanation, "剪贴板历史已关闭", "开启后，打开面板时可将当前复制的文字保存到历史");
         TextView privacy = new TextView(getContext());
-        int limit = getIntPreference(renderSettings, "clipboard_limit", 10);
+        int limit = getIntPreference(renderSettings, "clipboard_limit", 50);
         int days = getIntPreference(renderSettings, "clipboard_retention_days", 7);
-        String retention = days == 0 ? getContext().getString(R.string.clipboard_retention_forever)
+        String retention = days == -1 ? "1 小时" : days == 0 ? getContext().getString(R.string.clipboard_retention_forever)
                 : getContext().getString(R.string.clipboard_retention_days, days);
         privacy.setText(getContext().getString(R.string.clipboard_privacy_summary, limit, retention));
         privacy.setTextSize(11);
@@ -470,7 +553,7 @@ final class ClipboardPanel extends LinearLayout {
         LinearLayout preview = new LinearLayout(getContext());
         preview.setOrientation(VERTICAL);
         TextView content = new TextView(getContext());
-        content.setText(entry.text);
+        content.setText(entry.text.substring(0,Math.min(256,entry.text.length())));
         content.setTextSize(compact ? 13 : 14);
         content.setTextColor(theme.text);
         content.setMaxLines(2);
@@ -495,13 +578,14 @@ final class ClipboardPanel extends LinearLayout {
         } else {
             int retention = getIntPreference(renderSettings, "clipboard_retention_days", 7);
             String expiry = entry.pinned ? getContext().getString(R.string.clipboard_expiry_pinned)
-                    : retention == 0 ? getContext().getString(R.string.clipboard_expiry_forever)
+                    : retention == -1 ? "保留 1 小时" : retention == 0 ? getContext().getString(R.string.clipboard_expiry_forever)
                     : getContext().getString(R.string.clipboard_expiry_days, Math.max(1,
                             (int) Math.ceil((entry.timestamp + retention * 86400000L
                                     - System.currentTimeMillis()) / 86400000.0)));
             metadata.setText(getContext().getString(R.string.clipboard_entry_metadata,
                     time, expiry, entry.text.codePointCount(0, entry.text.length())));
         }
+        if (!renderSettings.getBoolean("clipboard_time",true)) metadata.setVisibility(GONE);
         metadata.setTextSize(compact ? 10 : 10.5f);
         metadata.setSingleLine(true);
         metadata.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -543,6 +627,13 @@ final class ClipboardPanel extends LinearLayout {
             scroll.addView(text); scroll.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(240))); preview.content(scroll);
             preview.item("粘贴", null, null, false, false, () -> callback.onKey("粘贴历史" + entry.text)); menus.accept(anchor, preview);
         });
+        if (entry.pinned) menu.item("移到固定区首位",null,null,false,false,()->callback.onKey("剪贴工具:置顶:"+entry.text));
+        String[] labels={"编辑","复制到系统剪贴板","添加到快捷短语","提取数字粘贴","去除换行粘贴","修剪首尾空格粘贴"};
+        String[] actions={"编辑","复制","短语","数字","单行","修剪"};
+        for (int i=0;i<labels.length;i++) {
+            String command="剪贴工具:"+actions[i]+":"+entry.text;
+            menu.item(labels[i],null,null,false,false,()->callback.onKey(command));
+        }
         menu.divider().item("删除", null, null, false, true,
                 () -> callback.onKey("删除剪贴板:" + entry.text));
         menus.accept(anchor, menu);

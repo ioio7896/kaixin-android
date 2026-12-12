@@ -14,8 +14,10 @@ import org.junit.Test;
 
 public class BundledDataIntegrityTest {
     @Test public void strokeAndOpenCcAssetsArePopulatedAndWellFormed() throws IOException {
-        Path assets = projectRoot().resolve("app/src/main/assets");
-        List<String> sequences = Files.readAllLines(assets.resolve("stroke/sequence-characters.txt"), StandardCharsets.UTF_8);
+        Path root = projectRoot();
+        Path dataSources = root.resolve("data_sources");
+        Path assets = root.resolve("app/src/main/assets");
+        List<String> sequences = Files.readAllLines(dataSources.resolve("stroke/sequence-characters.txt"), StandardCharsets.UTF_8);
         int rows = 0, characters = 0;
         Set<String> keys = new HashSet<>();
         for (String line : sequences) {
@@ -26,8 +28,8 @@ public class BundledDataIntegrityTest {
             rows++; characters += columns[1].codePointCount(0, columns[1].length());
         }
         assertTrue(rows > 50_000 && characters > 60_000);
-        assertTrue(dataLines(assets.resolve("opencc/STCharacters.txt")) > 3_500);
-        assertTrue(dataLines(assets.resolve("opencc/STPhrases.txt")) > 45_000);
+        assertTrue(dataLines(dataSources.resolve("opencc/STCharacters.txt")) > 3_500);
+        assertTrue(dataLines(dataSources.resolve("opencc/STPhrases.txt")) > 45_000);
         assertTrue(Files.size(assets.resolve("opencc/LICENSE.txt")) > 1_000);
         assertTrue(Files.size(assets.resolve("stroke/NOTICE.txt")) > 100);
     }

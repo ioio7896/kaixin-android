@@ -342,11 +342,15 @@ pub extern "system" fn Java_com_example_offlineime_NativeEngine_canonicalReading
 #[no_mangle]
 pub extern "system" fn Java_com_example_offlineime_NativeEngine_learn(
     mut env: JNIEnv, _class: JClass, handle: jlong, reading: JString, word: JString, english: jboolean,
-) -> jboolean {
+) -> jint {
     let reading = text(&mut env, &reading);
     let word = text(&mut env, &word);
-    let learned = guard(false, || unsafe { engine_ref(handle) }.is_some_and(|e| e.learn(&reading, &word, english != JNI_FALSE)));
-    if learned { JNI_TRUE } else { JNI_FALSE }
+    guard(0, || match unsafe { engine_ref(handle) }
+        .and_then(|e| e.record_selection(&reading, &word, english != JNI_FALSE)) {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    })
 }
 
 #[no_mangle]
@@ -557,9 +561,10 @@ pub extern "system" fn Java_com_example_offlineime_NativeEngine_convertHan(
 
 #[no_mangle]
 pub extern "system" fn Java_com_example_offlineime_NativeEngine_convertHanBatch(
-    mut env: JNIEnv, _class: JClass, handle: jlong, inputs: JObjectArray, cancel_gen: jlong,
+    mut env: JNIEnv, _class: JClass, handle: jlong, inputs: JObjectArray, traditional: jboolean, cancel_gen: jlong,
 ) -> jobjectArray {
     let words = read_strings(&mut env, &inputs);
+    let to_trad = traditional != JNI_FALSE;
     let converted = guard(None, || {
         let eng = unsafe { engine_ref(handle) }?;
         let cancel = eng.cancellation(cancel_gen.max(0) as u64);
@@ -568,7 +573,7 @@ pub extern "system" fn Java_com_example_offlineime_NativeEngine_convertHanBatch(
         let mut converted = Vec::with_capacity(words.len());
         for word in &words {
             cancel.step().ok()?;
-            let text = dict.convert_han(word, true)?;
+            let text = dict.convert_han(word, to_trad)?;
             converted.push((text != *word).then_some(text));
         }
         cancel.check().ok()?;

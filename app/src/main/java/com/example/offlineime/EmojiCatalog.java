@@ -287,7 +287,8 @@ final class EmojiCatalog {
     private static volatile EmojiCatalog instance;
 
     static final class Item {
-        final String category, glyph, name, searchable, base;
+        final String category, glyph, name, base;
+        String searchable;
         Item(String[] row) {
             category = row[0]; glyph = row[1]; name = row[2]; base = row[6];
             searchable = (name + " | " + row[3] + " | " + row[4] + " | " + row[5] + " | " + category)
@@ -298,6 +299,17 @@ final class EmojiCatalog {
     private final Map<String, Item> items = new LinkedHashMap<>();
     private final Map<String, List<String>> groups = new HashMap<>(), tones = new HashMap<>();
     private final Map<String, List<String>> visibleGroups = new ConcurrentHashMap<>();
+
+    static EmojiCatalog peek() {
+        return instance;
+    }
+
+    static void releaseMemory() {
+        synchronized (EmojiCatalog.class) {
+            instance = null;
+        }
+        GLYPHS.clear();
+    }
 
     static EmojiCatalog get(Context context) {
         EmojiCatalog value = instance;
@@ -329,7 +341,31 @@ final class EmojiCatalog {
 
     static String key(String glyph) { return glyph.replace("\uFE0F", ""); }
 
+    /** Strips Unicode Fitzpatrick skin-tone modifiers without loading the full catalog. */
+    static String stripSkinTone(String glyph) {
+        if (glyph == null || glyph.isEmpty()) return "";
+        StringBuilder out = null;
+        for (int i = 0; i < glyph.length(); ) {
+            int cp = glyph.codePointAt(i);
+            int len = Character.charCount(cp);
+            if (cp >= 0x1F3FB && cp <= 0x1F3FF) {
+                if (out == null) {
+                    out = new StringBuilder(glyph.length());
+                    out.append(glyph, 0, i);
+                }
+            } else if (out != null) {
+                out.appendCodePoint(cp);
+            }
+            i += len;
+        }
+        return out == null ? glyph : out.toString();
+    }
+
     Iterable<Item> items() { return items.values(); }
+
+    void releaseSearchableText() {
+        for (Item item : items.values()) item.searchable = null;
+    }
 
     TextEntry[] kaomojiEntries() { return KAOMOJI_ENTRIES; }
     TextEntry[] comboEntries() { return COMBO_ENTRIES; }
