@@ -1,0 +1,23 @@
+{
+  "sha256_lf": {"engine/eval/curated.tsv": "c8d286b9334a9981119309199cd396f12de71d1706990e6046a6045ee6a69c39", "app/src/androidTest/assets/pinyin-evaluation.tsv": "4c2b6d6643f82aa00c5b7fe34bbb993d0fbefdbee7ea83a64afbd81d02809728"},
+  "columns": ["cases", "top1", "top3", "returned"],
+  "groups": {
+    "curated/all": {"before": [486, 431, 470, 478], "minimum": [486, 457, 478, 486]},
+    "curated/context": {"before": [52, 51, 52, 52], "minimum": [52, 52, 52, 52]},
+    "curated/full": {"before": [221, 201, 216, 221], "minimum": [221, 210, 216, 221]},
+    "curated/mixed_alternate": {"before": [4, 4, 4, 4], "minimum": [4, 4, 4, 4]},
+    "curated/mixed_head": {"before": [21, 17, 20, 21], "minimum": [21, 17, 20, 21]},
+    "curated/mixed_tail": {"before": [15, 13, 15, 15], "minimum": [15, 13, 15, 15]},
+    "curated/nine": {"before": [37, 29, 37, 37], "minimum": [37, 37, 37, 37]},
+    "curated/prefix": {"before": [13, 10, 12, 13], "minimum": [13, 10, 12, 13]},
+    "curated/sentence": {"before": [45, 37, 37, 37], "minimum": [45, 45, 45, 45]},
+    "curated/short": {"before": [38, 32, 38, 38], "minimum": [38, 32, 38, 38]},
+    "curated/xiaohe": {"before": [40, 37, 39, 40], "minimum": [40, 37, 39, 40]},
+    "sampled/all": {"before": [2500, 725, 1131, 2429], "minimum": [2500, 725, 1131, 2429]},
+    "sampled/full": {"before": [500, 316, 456, 500], "minimum": [500, 316, 456, 500]},
+    "sampled/mixed_alternate": {"before": [500, 126, 196, 494], "minimum": [500, 126, 196, 494]},
+    "sampled/mixed_head": {"before": [500, 115, 209, 496], "minimum": [500, 115, 209, 496]},
+    "sampled/mixed_tail": {"before": [500, 120, 194, 491], "minimum": [500, 120, 194, 491]},
+    "sampled/short": {"before": [500, 48, 76, 448], "minimum": [500, 48, 76, 448]}
+  }
+}

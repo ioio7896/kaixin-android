@@ -1,6 +1,9 @@
 //! Kaixin offline pinyin engine.
 
 mod cancellation;
+mod candidate_wire;
+mod constraints;
+mod protocol;
 pub mod compile;
 mod correction;
 pub mod dict;

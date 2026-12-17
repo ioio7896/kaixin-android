@@ -89,7 +89,7 @@ public final class KeyboardView extends LinearLayout {
     private View keyboardOverflowSpace;
     private EditorPanelView editorPanel;
     private VoicePanelView voicePanel;
-    private boolean voiceHoldActive;
+    private final PanelGestures gestures;
     private boolean floatingLandscape;
     private boolean hardwareCompactMode;
     private String activeToolbarAction = "";
@@ -99,9 +99,7 @@ public final class KeyboardView extends LinearLayout {
     private final ArrayList<KeyButton> editorActionKeys = new ArrayList<>();
     private final ArrayList<KeyButton> qwertyShifts = new ArrayList<>();
     private KeyButton tabletCapsKey;
-    private int typingRowCount;
-    private int typingCapRows;
-    private final float[] typingRowWeights = new float[6];
+    private TypingRows typingRows;
     private String toolbarRenderKey;
     private final android.content.SharedPreferences renderSettings;
     private long styleRevision;
@@ -152,13 +150,14 @@ public final class KeyboardView extends LinearLayout {
         renderSettings = SettingsRepository.preferences(context);
         setMotionEventSplittingEnabled(true);
         this.callback = callback;
+        gestures = new PanelGestures(callback);
         setOrientation(VERTICAL);
         setPadding(dp(5), 0, dp(5), dp(5));
         baseLeftPadding = getPaddingLeft();
         baseTopPadding = getPaddingTop();
         baseRightPadding = getPaddingRight();
         baseBottomPadding = getPaddingBottom();
-        // IME windows are edge-to-edge on some OEMs (notably Vivo). Keep content out
+        // IME windows are edge-to-edge on some devices. Keep content out
         // of navigation/gesture regions, but do not use the IME inset itself: inside
         // an IME window it can describe the whole keyboard and cause double padding.
         setOnApplyWindowInsetsListener((v, insets) -> {
@@ -572,22 +571,12 @@ public final class KeyboardView extends LinearLayout {
     }
 
     private void addNumericStyle() {
-        addKeyboardOverflowSpace();
-        typingRowCount = 1;
-        typingCapRows = 4;
-        typingRowWeights[0] = 1f;
+        addKeyboardOverflowSpace(TypingRows.NUMERIC);
         String kind = ((OfflineImeService) getContext()).editorLayoutKind();
-        boolean phone = "phone".equals(kind);
-        boolean signed = kind.startsWith("signed");
-        boolean number = signed || "number".equals(kind) || "decimal".equals(kind);
-        String secondAction = signed ? "-" : "符号";
-        String thirdAction = number ? (signed ? "符号" : "") : "空格";
-        String bottomLeft = "返回";
-        String bottomRight = number && !kind.contains("decimal") ? "" : ".";
-        if (phone) { bottomLeft = "*"; bottomRight = "#"; thirdAction = "返回"; }
-        else if ("date".equals(kind)) { bottomRight = "/"; thirdAction = "-"; }
-        else if ("time".equals(kind)) { bottomRight = ":"; thirdAction = ""; }
-        else if ("datetime".equals(kind)) { bottomRight = ":"; secondAction = "/"; thirdAction = "-"; }
+        NumericLayout layout = NumericLayout.forEditor(kind);
+        boolean phone = layout.phone;
+        String secondAction = layout.secondAction;
+        String thirdAction = layout.thirdAction;
 
         int bottomRowHeight = unifiedBottomKeyHeight();
         // Balanced five-column proportion (0.85 : 3.0 : 0.95): generous left symbol strip
@@ -595,19 +584,14 @@ public final class KeyboardView extends LinearLayout {
         // and right control column where Enter expands to fill empty slots cleanly.
         LinearLayout body = new LinearLayout(getContext());
         body.setOrientation(HORIZONTAL);
-        String[] sideSymbols = {"+", "-", "%", "/", "×", "÷", "=", "(", ")", ":", "@", "#"};
-        if (phone) sideSymbols = new String[]{"+", "-", "*", "#", "(", ")", ",", ";"};
-        else if ("date".equals(kind)) sideSymbols = new String[]{"/", "-", ".", "符号", ":", "年", "月", "日"};
-        else if ("time".equals(kind)) sideSymbols = new String[]{":", ".", "/", "符号", "-", "时", "分"};
-        else if ("datetime".equals(kind)) sideSymbols = new String[]{"/", "-", ":", "符号", ".", "年", "月", "日"};
-        ScrollView symbols = createScrollableSymbolColumn(sideSymbols, 4, bottomRowHeight);
+        ScrollView symbols = createScrollableSymbolColumn(layout.symbols, 4, bottomRowHeight);
 
         LinearLayout grid = new LinearLayout(getContext());
         grid.setOrientation(VERTICAL);
         addNumericGridRow(grid, new String[]{"1", "2", "3"}, phone, 0);
         addNumericGridRow(grid, new String[]{"4", "5", "6"}, phone, 0);
         addNumericGridRow(grid, new String[]{"7", "8", "9"}, phone, 0);
-        addNumericGridRow(grid, new String[]{bottomLeft, "0", bottomRight}, phone, bottomRowHeight);
+        addNumericGridRow(grid, new String[]{layout.bottomLeft, "0", layout.bottomRight}, phone, bottomRowHeight);
 
         KeyTouchRow rightControls = new KeyTouchRow(getContext());
         rightControls.setOrientation(VERTICAL);
@@ -752,7 +736,6 @@ public final class KeyboardView extends LinearLayout {
     private ScrollView symbolContent;
     private LinearLayout symbolGrid;
     private int savedSymbolScroll;
-    private int savedEmojiPosition, savedEmojiTop;
     private final java.util.Map<String, TextView> symbolCategoryTabs = new java.util.LinkedHashMap<>();
 
     public void showSymbols() { showSymbols(selectedSymbolCategory); }
@@ -984,7 +967,7 @@ public final class KeyboardView extends LinearLayout {
     }
 
     void cancelKeyTouches() {
-        voiceHoldActive = false;
+        gestures.cancel();
         ninePathTouched = false;
         expandedCandidatesTouched = false;
         header.cancelCandidateTouch();
@@ -1019,24 +1002,7 @@ public final class KeyboardView extends LinearLayout {
         handle.setColorFilter(theme.toolbarIcon);
         handle.setContentDescription("键盘位置：浮动时拖动，点击调整尺寸或停靠");
         handle.setOnClickListener(v -> showPlacementMenu(handle));
-        final float[] point = new float[4]; final boolean[] dragged = {false};
-        handle.setOnTouchListener((v, event) -> {
-            if (!KeyboardPlacement.floating(getContext(), renderSettings)) return false;
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                point[0] = point[2] = event.getRawX(); point[1] = point[3] = event.getRawY(); dragged[0] = false; return true;
-            }
-            if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                if (Math.hypot(event.getRawX() - point[2], event.getRawY() - point[3]) > dp(6)) dragged[0] = true;
-                if (dragged[0]) ((OfflineImeService) getContext()).moveFloatingKeyboard(event.getRawX() - point[0], event.getRawY() - point[1], false);
-                point[0] = event.getRawX(); point[1] = event.getRawY(); return true;
-            }
-            if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                if (dragged[0]) ((OfflineImeService) getContext()).moveFloatingKeyboard(0, 0, true);
-                else if (event.getActionMasked() == MotionEvent.ACTION_UP) v.performClick();
-                return true;
-            }
-            return true;
-        });
+        FloatingDrag.bind(handle, FloatingDrag.Control.TOOLBAR, renderSettings);
         toolbarRow.addView(handle, new LayoutParams(dp(48), -1));
     }
 
@@ -1138,34 +1104,7 @@ public final class KeyboardView extends LinearLayout {
         pillBar.setBackground(roundRect(KeyboardTheme.withAlpha(theme.text, dark ? 0x4c : 0x38), 3));
         dragPill.addView(pillBar, new FrameLayout.LayoutParams(dp(36), dp(4), Gravity.CENTER));
         dragPill.setOnClickListener(v -> showPlacementMenu(dragPill));
-        final float[] dragPt = new float[4];
-        final boolean[] moved = {false};
-        dragPill.setOnTouchListener((v, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                dragPt[0] = dragPt[2] = event.getRawX();
-                dragPt[1] = dragPt[3] = event.getRawY();
-                moved[0] = false;
-                return true;
-            }
-            if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                if (Math.hypot(event.getRawX() - dragPt[2], event.getRawY() - dragPt[3]) > dp(6)) moved[0] = true;
-                ((OfflineImeService) getContext()).moveFloatingKeyboard(
-                        event.getRawX() - dragPt[0], event.getRawY() - dragPt[1], false);
-                dragPt[0] = event.getRawX();
-                dragPt[1] = event.getRawY();
-                return true;
-            }
-            if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                if (moved[0]) {
-                    ((OfflineImeService) getContext()).moveFloatingKeyboard(
-                            0, event.getRawY() - dragPt[3], true);
-                } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                    v.performClick();
-                }
-                return true;
-            }
-            return true;
-        });
+        FloatingDrag.bind(dragPill, FloatingDrag.Control.HANDLE, renderSettings);
         bar.addView(dragPill, new LayoutParams(0, dp(24), 1f));
 
         PlacementIcon resizeCorner = new PlacementIcon(getContext());
@@ -1175,36 +1114,7 @@ public final class KeyboardView extends LinearLayout {
         resizeCorner.setPadding(dp(6), dp(3), dp(6), dp(3));
         resizeCorner.setContentDescription("拖动调整浮动键盘宽高");
         resizeCorner.setOnClickListener(v -> showPlacementMenu(resizeCorner));
-        final float[] resizePt = new float[2];
-        final boolean[] resized = {false};
-        resizeCorner.setOnTouchListener((v, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                resizePt[0] = event.getRawX();
-                resizePt[1] = event.getRawY();
-                resized[0] = false;
-                return true;
-            }
-            if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                float dx = event.getRawX() - resizePt[0];
-                float dy = event.getRawY() - resizePt[1];
-                if (Math.abs(dx) >= dp(8) || Math.abs(dy) >= dp(8)) {
-                    resized[0] = true;
-                    ((OfflineImeService) getContext()).resizeFloatingKeyboard(dx, dy, false);
-                    resizePt[0] = event.getRawX();
-                    resizePt[1] = event.getRawY();
-                }
-                return true;
-            }
-            if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                if (resized[0]) {
-                    ((OfflineImeService) getContext()).resizeFloatingKeyboard(0, 0, true);
-                } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                    v.performClick();
-                }
-                return true;
-            }
-            return true;
-        });
+        FloatingDrag.bind(resizeCorner, FloatingDrag.Control.RESIZE, renderSettings);
         bar.addView(resizeCorner, new LayoutParams(dp(34), dp(24)));
 
         addView(bar, new LayoutParams(-1, dp(26)));
@@ -1258,7 +1168,7 @@ public final class KeyboardView extends LinearLayout {
             if ("日期时间".equals(action)) showDateTimeMenu(button);
             else callback.onKey(action);
         });
-        if ("语音".equals(action)) attachVoiceHoldGesture(button);
+        if ("语音".equals(action)) gestures.bindVoice(button);
         final int targetWidth = dp(38);
         final int targetHeight = dp(isModeBadge ? 28 : 38);
         FrameLayout cell = new FrameLayout(getContext()) {
@@ -1276,73 +1186,6 @@ public final class KeyboardView extends LinearLayout {
                 ? new LayoutParams(dp(40), -1) : new LayoutParams(0, -1, 1f));
     }
 
-    private void attachVoiceHoldGesture(View button) {
-        final int touchSlop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
-        final float cancelDistance = dp(48);
-        final float[] downPos = new float[2];
-        final boolean[] state = new boolean[2]; // [0] = holdTriggered, [1] = slideCancel
-        final Runnable startHold = () -> {
-            state[0] = true;
-            state[1] = false;
-            voiceHoldActive = true;
-            KeyFeedback.get(getContext()).press(button);
-            callback.onKey("语音按住开始");
-        };
-        button.setOnTouchListener((v, event) -> {
-            switch (event.getActionMasked()) {
-                case android.view.MotionEvent.ACTION_DOWN:
-                    downPos[0] = event.getRawX();
-                    downPos[1] = event.getRawY();
-                    state[0] = false;
-                    state[1] = false;
-                    v.setPressed(true);
-                    v.removeCallbacks(startHold);
-                    v.postDelayed(startHold, 320L);
-                    return true;
-                case android.view.MotionEvent.ACTION_MOVE:
-                    if (!state[0]) {
-                        if (Math.hypot(event.getRawX() - downPos[0], event.getRawY() - downPos[1]) > touchSlop) {
-                            v.removeCallbacks(startHold);
-                        }
-                    } else {
-                        boolean shouldCancel = (downPos[1] - event.getRawY()) > cancelDistance;
-                        if (shouldCancel != state[1]) {
-                            state[1] = shouldCancel;
-                            callback.onKey(shouldCancel ? "语音按住取消提示" : "语音按住恢复提示");
-                        }
-                    }
-                    return true;
-                case android.view.MotionEvent.ACTION_UP:
-                    v.setPressed(false);
-                    v.removeCallbacks(startHold);
-                    if (state[0]) {
-                        boolean cancel = state[1];
-                        state[0] = false;
-                        state[1] = false;
-                        voiceHoldActive = false;
-                        KeyFeedback.get(getContext()).press(v);
-                        callback.onKey(cancel ? "语音取消" : "语音完成");
-                    } else if (event.getX() >= 0 && event.getX() <= v.getWidth()
-                            && event.getY() >= 0 && event.getY() <= v.getHeight()) {
-                        v.performClick();
-                    }
-                    return true;
-                case android.view.MotionEvent.ACTION_CANCEL:
-                    v.setPressed(false);
-                    v.removeCallbacks(startHold);
-                    if (state[0]) {
-                        state[0] = false;
-                        state[1] = false;
-                        voiceHoldActive = false;
-                        callback.onKey("语音取消");
-                    }
-                    return true;
-                default:
-                    return false;
-            }
-        });
-    }
-
     private OfflineImeService.Mode modeForToolbar() {
         if ("9键".equals(activeToolbarAction)) return OfflineImeService.Mode.NINE;
         if ("笔画".equals(activeToolbarAction)) return OfflineImeService.Mode.STROKE;
@@ -1353,23 +1196,18 @@ public final class KeyboardView extends LinearLayout {
     }
 
     private void addQwertyStyle(boolean english) {
-        addKeyboardOverflowSpace();
         if (KeyboardPlacement.tabletPcLayout(getContext(), renderSettings)) {
+            addKeyboardOverflowSpace(TypingRows.TABLET);
             addTabletPcQwerty(english);
             return;
         }
         boolean split = KeyboardPlacement.split(getContext(), renderSettings);
         String centerPanel = KeyboardPlacement.splitCenterPanel(getContext(), renderSettings);
         boolean showNumberRow = renderSettings.getBoolean("qwerty_number_row", false);
-        int rowSlot = 0;
-        if (showNumberRow) {
-            addQwertyNumberRow(split, centerPanel);
-            typingRowWeights[rowSlot++] = 0.78f;
-        }
+        addKeyboardOverflowSpace(showNumberRow ? TypingRows.NUMBER_AND_LETTERS : TypingRows.LETTERS);
+        if (showNumberRow) addQwertyNumberRow(split, centerPanel);
         addLetterRow("qwertyuiop", false, english, 0, centerPanel);
-        typingRowWeights[rowSlot++] = 1f;
         addLetterRow("asdfghjkl", true, english, 1, centerPanel);
-        typingRowWeights[rowSlot++] = 1f;
         LinearLayout third = new KeyTouchRow(getContext());
         third.setBaselineAligned(false);
         if (split) {
@@ -1407,9 +1245,6 @@ public final class KeyboardView extends LinearLayout {
                     qwertyHorizontalGap(), qwertyVerticalGap());
         }
         addView(third, new LayoutParams(-1, 0, 1f));
-        typingRowWeights[rowSlot++] = 1f;
-        typingRowCount = rowSlot;
-        typingCapRows = rowSlot;
         addSogouBottomRow(english, true, showNumberRow);
     }
 
@@ -1440,12 +1275,6 @@ public final class KeyboardView extends LinearLayout {
         float vGap = tabletVerticalGap();
         OfflineImeService service = (OfflineImeService) getContext();
         String editorKind = service.editorLayoutKind();
-        typingRowCount = 4;
-        typingCapRows = typingRowCount;
-        typingRowWeights[0] = 0.86f;
-        typingRowWeights[1] = 1f;
-        typingRowWeights[2] = 1f;
-        typingRowWeights[3] = 1f;
 
         // Every row sums to exactly 12.5 units with unified horizontal and vertical gutters.
         // Row 0: 10*1.0 + 1.25 + 1.25 = 12.5
@@ -1571,10 +1400,7 @@ public final class KeyboardView extends LinearLayout {
     }
 
     private void addStrokeStyle() {
-        addKeyboardOverflowSpace();
-        typingRowCount = 1;
-        typingCapRows = 3;
-        typingRowWeights[0] = 1f;
+        addKeyboardOverflowSpace(TypingRows.GRID);
         int keyboardWidth = KeyboardPlacement.width(getContext(), renderSettings);
         int sideWidth = Math.max(54, Math.min(72, Math.round(keyboardWidth * 0.155f)));
         int sideGutter = nineKeyHorizontalGap();
@@ -1639,108 +1465,28 @@ public final class KeyboardView extends LinearLayout {
         float horizontalGap = qwertyLayout ? qwertyHorizontalGap() : nineKeyHorizontalGap();
         float verticalGap = qwertyLayout ? qwertyVerticalGap() : nineKeyVerticalGap();
         OfflineImeService service = (OfflineImeService) getContext();
-        String editorKind = service.editorLayoutKind();
-        String englishShortcut = english && "email".equals(editorKind) ? "@"
-                : english && "uri".equals(editorKind) ? "/" : "";
-        String spaceCaption = english ? (service.englishWordMode() ? "Space" : "Space·字") : "空格";
-        if (qwertyLayout && KeyboardPlacement.split(getContext(), renderSettings)) {
-            // Split Row 4: Left = 5.5, Right = 5.5 across both Chinese and English so center stays straight
-            // and right-side 中/英 keeps identical size & position; English 字/词 sits left of Space.
-            if (english) {
-                addKey(bottom, "符号", "符号", 1.00f, horizontalGap, verticalGap);
-                addKey(bottom, "123", "123", 0.95f, horizontalGap, verticalGap);
-                String leftSym = englishShortcut.isEmpty() ? "," : englishShortcut;
-                addKey(bottom, leftSym, leftSym, 0.80f, horizontalGap, verticalGap);
-                addEnglishWordModeKey(bottom, 0.90f, horizontalGap, verticalGap);
-                addKey(bottom, spaceCaption, "空格", 1.85f, horizontalGap, verticalGap);
-            } else {
-                addKey(bottom, "符号", "符号", 1.10f, horizontalGap, verticalGap);
-                addKey(bottom, "123", "123", 1.00f, horizontalGap, verticalGap);
-                KeyButton comma = addKey(bottom, "，", "，", 0.95f, horizontalGap, verticalGap);
-                comma.setSwipeUpSymbol("、", () -> callback.onKey("、"));
-                addKey(bottom, spaceCaption, "空格", 2.45f, horizontalGap, verticalGap);
+        boolean split = qwertyLayout && KeyboardPlacement.split(getContext(), renderSettings);
+        boolean leftGrid = !qwertyLayout && !english
+                && (toolbarKeyboardMode == OfflineImeService.Mode.NINE || toolbarKeyboardMode == OfflineImeService.Mode.STROKE)
+                && "left".equals(KeyboardPlacement.side(getContext(), renderSettings));
+        for (BottomRow.Cell cell : BottomRow.layout(english, service.englishWordMode(), service.editorLayoutKind(),
+                qwertyLayout, split, leftGrid, KeyboardPlacement.width(getContext(), renderSettings) < 340,
+                qwertyLayout && renderSettings.getBoolean("qwerty_bottom_punctuation", true))) {
+            if (cell == BottomRow.SplitGap.INSTANCE) {
+                addSplitCenterCell(bottom, 3, KeyboardPlacement.splitCenterPanel(getContext(), renderSettings));
+                continue;
             }
-            addSplitCenterCell(bottom, 3, KeyboardPlacement.splitCenterPanel(getContext(), renderSettings));
-            addKey(bottom, spaceCaption, "空格", 2.15f, horizontalGap, verticalGap);
-            String rightPunct = english ? "." : "。";
-            KeyButton dot = addKey(bottom, rightPunct, rightPunct, 0.95f, horizontalGap, verticalGap);
-            dot.setSwipeUpSymbol(english ? "?" : "？", () -> callback.onKey(english ? "?" : "？"));
-            KeyButton langKey = addKey(bottom, "中/英", "中英", 1.15f, horizontalGap, verticalGap);
-            if (english) {
-                langKey.setLongPressOnlyAction(() -> callback.onKey("英文输入模式"));
-                langKey.setContentDescription("中英文切换，长按切换英文单词或字母模式");
+            BottomRow.Key key = (BottomRow.Key) cell;
+            if ("英文输入模式".equals(key.action)) {
+                addEnglishWordModeKey(bottom, key.weight, horizontalGap, verticalGap);
+                continue;
             }
-            addKey(bottom, service.editorActionLabel(), "回车", 1.25f, horizontalGap, verticalGap);
-            addView(bottom, new LayoutParams(-1, unifiedBottomKeyHeight(fiveRows)));
-            return;
-        }
-        boolean nineOrStroke = !qwertyLayout && !english
-                && (toolbarKeyboardMode == OfflineImeService.Mode.NINE
-                || toolbarKeyboardMode == OfflineImeService.Mode.STROKE);
-        if (nineOrStroke && "left".equals(KeyboardPlacement.side(getContext(), renderSettings))) {
-            addKey(bottom, service.editorActionLabel(), "回车", 16f, horizontalGap, verticalGap);
-            addKey(bottom, "中/英", "中英", 12f, horizontalGap, verticalGap);
-            addKey(bottom, "空格", "空格", 46f, horizontalGap, verticalGap);
-            addKey(bottom, "123", "123", 14f, horizontalGap, verticalGap);
-            addKey(bottom, "符号", "符号", 12f, horizontalGap, verticalGap);
-            addView(bottom, new LayoutParams(-1, unifiedBottomKeyHeight(false)));
-            return;
-        }
-        boolean compact = KeyboardPlacement.width(getContext(), renderSettings) < 340;
-        boolean bottomPunct = qwertyLayout && renderSettings.getBoolean("qwerty_bottom_punctuation", true);
-        String symLabel = compact || bottomPunct || !englishShortcut.isEmpty() ? "符" : "符号";
-        if (english) {
-            // Keep right-side 中/英 and 回车 at the exact same size and coordinates as Chinese mode,
-            // placing 字/词 directly to the left of Space.
-            if (!englishShortcut.isEmpty()) {
-                addKey(bottom, symLabel, "符号", 10.5f, horizontalGap, verticalGap);
-                addKey(bottom, "123", "123", 10.5f, horizontalGap, verticalGap);
-                addKey(bottom, englishShortcut, englishShortcut, 8.0f, horizontalGap, verticalGap);
-                addEnglishWordModeKey(bottom, 9.5f, horizontalGap, verticalGap);
-                addKey(bottom, spaceCaption, "空格", 26.5f, horizontalGap, verticalGap);
-                addKey(bottom, ".", ".", 9.5f, horizontalGap, verticalGap);
-                KeyButton langKey = addKey(bottom, "中/英", "中英", 11.0f, horizontalGap, verticalGap);
-                langKey.setLongPressOnlyAction(() -> callback.onKey("英文输入模式"));
-                langKey.setContentDescription("中英文切换，长按切换英文单词或字母模式");
-                addKey(bottom, service.editorActionLabel(), "回车", 14.5f, horizontalGap, verticalGap);
-            } else if (bottomPunct) {
-                addKey(bottom, symLabel, "符号", 10.5f, horizontalGap, verticalGap);
-                addKey(bottom, "123", "123", 10.5f, horizontalGap, verticalGap);
-                addKey(bottom, ",", ",", 8.0f, horizontalGap, verticalGap);
-                addEnglishWordModeKey(bottom, 9.5f, horizontalGap, verticalGap);
-                addKey(bottom, spaceCaption, "空格", 26.5f, horizontalGap, verticalGap);
-                KeyButton dot = addKey(bottom, ".", ".", 9.5f, horizontalGap, verticalGap);
-                dot.setSwipeUpSymbol("?", () -> callback.onKey("?"));
-                KeyButton langKey = addKey(bottom, "中/英", "中英", 11.0f, horizontalGap, verticalGap);
-                langKey.setLongPressOnlyAction(() -> callback.onKey("英文输入模式"));
-                langKey.setContentDescription("中英文切换，长按切换英文单词或字母模式");
-                addKey(bottom, service.editorActionLabel(), "回车", 14.5f, horizontalGap, verticalGap);
-            } else {
-                addKey(bottom, compact ? "符" : "符号", "符号", 12.0f, horizontalGap, verticalGap);
-                addKey(bottom, "123", "123", 12.0f, horizontalGap, verticalGap);
-                addEnglishWordModeKey(bottom, 10.0f, horizontalGap, verticalGap);
-                addKey(bottom, spaceCaption, "空格", 38.0f, horizontalGap, verticalGap);
-                KeyButton langKey = addKey(bottom, "中/英", "中英", 12.0f, horizontalGap, verticalGap);
-                langKey.setLongPressOnlyAction(() -> callback.onKey("英文输入模式"));
-                langKey.setContentDescription("中英文切换，长按切换英文单词或字母模式");
-                addKey(bottom, service.editorActionLabel(), "回车", 16.0f, horizontalGap, verticalGap);
+            KeyButton button = addKey(bottom, key.label, key.action, key.weight, horizontalGap, verticalGap);
+            if (key.swipe != null) button.setSwipeUpSymbol(key.swipe, () -> callback.onKey(key.swipe));
+            if (english && "中英".equals(key.action)) {
+                button.setLongPressOnlyAction(() -> callback.onKey("英文输入模式"));
+                button.setContentDescription("中英文切换，长按切换英文单词或字母模式");
             }
-        } else if (bottomPunct) {
-            addKey(bottom, symLabel, "符号", 10.5f, horizontalGap, verticalGap);
-            addKey(bottom, "123", "123", 10.5f, horizontalGap, verticalGap);
-            KeyButton comma = addKey(bottom, "，", "，", 9.5f, horizontalGap, verticalGap);
-            comma.setSwipeUpSymbol("、", () -> callback.onKey("、"));
-            addKey(bottom, "空格", "空格", 34.5f, horizontalGap, verticalGap);
-            KeyButton period = addKey(bottom, "。", "。", 9.5f, horizontalGap, verticalGap);
-            period.setSwipeUpSymbol("？", () -> callback.onKey("？"));
-            addKey(bottom, "中/英", "中英", 11.0f, horizontalGap, verticalGap);
-            addKey(bottom, service.editorActionLabel(), "回车", 14.5f, horizontalGap, verticalGap);
-        } else {
-            addKey(bottom, compact ? "符" : "符号", "符号", 12.0f, horizontalGap, verticalGap);
-            addKey(bottom, "123", "123", qwertyLayout ? 12.0f : 14.0f, horizontalGap, verticalGap);
-            addKey(bottom, "空格", "空格", qwertyLayout ? 48.0f : 46.0f, horizontalGap, verticalGap);
-            addKey(bottom, "中/英", "中英", 12.0f, horizontalGap, verticalGap);
-            addKey(bottom, service.editorActionLabel(), "回车", 16.0f, horizontalGap, verticalGap);
         }
         addView(bottom, new LayoutParams(-1, unifiedBottomKeyHeight(fiveRows)));
     }
@@ -1868,10 +1614,7 @@ public final class KeyboardView extends LinearLayout {
     private void addNineStyle() {
         // Sogou-style structure: symmetric side columns (15.5%, 54-72dp),
         // 3x3 keys, three unified side controls, and full-width bottom row.
-        addKeyboardOverflowSpace();
-        typingRowCount = 1;
-        typingCapRows = 3;
-        typingRowWeights[0] = 1f;
+        addKeyboardOverflowSpace(TypingRows.GRID);
         LinearLayout body = new LinearLayout(getContext());
         body.setOrientation(HORIZONTAL);
         ninePathScroll = createNinePathPanel();
@@ -1995,10 +1738,7 @@ public final class KeyboardView extends LinearLayout {
 
     private int unifiedBottomKeyHeight(boolean fiveRows) {
         int available = Math.max(0, KeyboardPlacement.height(getContext(), renderSettings) - candidateHeightDp());
-        int minDp = isLandscapeLayout() ? (fiveRows ? 38 : 40) : (fiveRows ? 42 : 46);
-        int maxDp = isLandscapeLayout() ? (fiveRows ? 52 : 54) : (fiveRows ? 58 : 64);
-        float share = fiveRows ? 0.205f : 0.24f;
-        return dp(Math.max(minDp, Math.min(maxDp, Math.round(available * share))));
+        return dp(KeyboardSizing.bottomRow(available, isLandscapeLayout(), fiveRows));
     }
 
     private int bottomKeyHeight() {
@@ -2498,7 +2238,7 @@ public final class KeyboardView extends LinearLayout {
                 || voicePanel.styleRevision() != styleRevision) {
             activeToolbarAction = "语音";
             // Keep the active toolbar view hierarchy intact while hold-to-talk owns the touch stream.
-            if (!voiceHoldActive) addIconToolbar();
+            if (!gestures.voiceActive()) addIconToolbar();
             hideComposingHeader();
             removeRows();
             voicePanel = new VoicePanelView(getContext(), theme, callback, styleRevision,
@@ -2758,17 +2498,12 @@ public final class KeyboardView extends LinearLayout {
         }
     }
 
-    private String selectedEmojiCategory = "最近";
+    private final EmojiPanelState emojiState = new EmojiPanelState();
+    private EmojiPanelView emojiPanel;
     private String shownEmojiQuery = "";
     private boolean emojiMarkers;
-    private boolean emojiPanelShown;
     private String emojiPanelSurfaceKey;
-    private android.widget.ListView emojiContent;
-    private EmojiGridAdapter emojiGrid;
-    private TextView emojiEmpty;
-    private ScrollView emojiCategories;
-    private android.widget.HorizontalScrollView emojiAuxBar;
-    private final java.util.Map<String, TextView> emojiCategoryTabs = new java.util.LinkedHashMap<>();
+    private boolean emojiExpanded;
 
     private android.content.SharedPreferences emojiPreferences() {
         return getContext().getSharedPreferences("emoji", Context.MODE_PRIVATE);
@@ -2776,265 +2511,51 @@ public final class KeyboardView extends LinearLayout {
 
     void showEmojiPanel(String query) {
         applyLayoutPreferences();
-        boolean newQuery = !shownEmojiQuery.equals(query);
-        if (emojiPanelShown && emojiContent != null && emojiContent.getParent() != null
-                && renderedSurfaceKey.equals(emojiPanelSurfaceKey)) {
-            if (newQuery) {
+        if (emojiPanel != null && renderedSurfaceKey.equals(emojiPanelSurfaceKey)) {
+            if (!shownEmojiQuery.equals(query)) {
                 shownEmojiQuery = query;
                 showEmojiToolbar();
-                updateEmojiItems(false);
+                emojiPanel.show(emojiState.getCategory(), query, emojiMarkers);
             }
             return;
         }
+        boolean legacy = renderSettings.getBoolean("emoji_legacy_markers", false);
+        emojiMarkers = legacy && "wechat".equals(emojiPreferences().getString("style", "system"));
         shownEmojiQuery = query;
-        emojiMarkers = renderSettings.getBoolean("emoji_legacy_markers", false)
-                && "wechat".equals(emojiPreferences().getString("style", "system"));
         activeToolbarAction = "😊";
         hideComposingHeader();
         removeRows();
-        showEmojiToolbar();
-
-        // Left vertical category rail + right emoji grid maximizes visible emoji rows.
-        LinearLayout body = new LinearLayout(getContext());
-        body.setOrientation(HORIZONTAL);
-        emojiCategories = buildEmojiCategoryRail(selectedEmojiCategory);
-        body.addView(emojiCategories, new LayoutParams(dp(48), -1));
-
-        LinearLayout rightPane = new LinearLayout(getContext());
-        rightPane.setOrientation(VERTICAL);
-        emojiAuxBar = new android.widget.HorizontalScrollView(getContext());
-        emojiAuxBar.setHorizontalScrollBarEnabled(false);
-        emojiAuxBar.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
-        emojiAuxBar.setVisibility(GONE);
-        rightPane.addView(emojiAuxBar, new LayoutParams(-1, dp(34)));
-
-        FrameLayout contentHost = new FrameLayout(getContext());
-        emojiEmpty = new TextView(getContext());
-        emojiEmpty.setGravity(Gravity.CENTER);
-        emojiEmpty.setTextColor(theme.text);
-        emojiEmpty.setVisibility(GONE);
-        contentHost.addView(emojiEmpty, new FrameLayout.LayoutParams(-1, -1));
-        emojiContent = new android.widget.ListView(getContext());
-        emojiContent.setDivider(null);
-        emojiContent.setSelector(android.R.color.transparent);
-        emojiContent.setItemsCanFocus(true);
-        emojiContent.setVerticalScrollBarEnabled(false);
-        emojiGrid = new EmojiGridAdapter(getContext(), EmojiCatalog.get(getContext()), emojiPreferences(),
-                theme, glyph -> callback.onKey("表情:" + glyph), this::showEmojiMenu);
-        emojiContent.setAdapter(emojiGrid);
-        contentHost.addView(emojiContent, new FrameLayout.LayoutParams(-1, -1));
-        contentHost.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            if (emojiContent != null && emojiContent.getParent() == view && right - left != oldRight - oldLeft) {
-                updateEmojiItems(true);
-            }
-        });
-        rightPane.addView(contentHost, new LayoutParams(-1, 0, 1f));
-        body.addView(rightPane, new LayoutParams(0, -1, 1f));
-        addView(body, new LayoutParams(-1, 0, 1f));
-        animatePanelIn(body);
-
-        emojiPanelShown = true;
         emojiPanelSurfaceKey = renderedSurfaceKey;
-        updateEmojiItems(false);
-        if (!newQuery && emojiGrid.getCount() > 0)
-            emojiContent.setSelectionFromTop(Math.min(savedEmojiPosition, emojiGrid.getCount() - 1), savedEmojiTop);
+        emojiPanel = new EmojiPanelView((OfflineImeService) getContext(), theme, emojiState, legacy,
+                callback::onKey, this::showCardMenu);
+        showEmojiToolbar();
+        emojiPanel.show(emojiState.getCategory(), query, emojiMarkers);
+        addView(emojiPanel, new LayoutParams(-1, 0, 1f));
+        animatePanelIn(emojiPanel);
     }
 
     void selectEmojiCategory(String category) {
+        if (emojiPanel == null) return;
         boolean clearedSearch = !shownEmojiQuery.isEmpty();
-        selectedEmojiCategory = category;
         shownEmojiQuery = "";
         if (clearedSearch) showEmojiToolbar();
-        updateEmojiItems(false);
+        emojiPanel.show(category, "", emojiMarkers);
     }
 
     void setEmojiMarkers(boolean selected) {
-        if (selected && !renderSettings.getBoolean("emoji_legacy_markers", false)) return;
+        if (emojiPanel == null || selected && !renderSettings.getBoolean("emoji_legacy_markers", false)) return;
         emojiPreferences().edit().putString("style", selected ? "wechat" : "system").apply();
         emojiMarkers = selected;
         shownEmojiQuery = "";
         showEmojiToolbar();
-        updateEmojiItems(false);
+        emojiPanel.show(emojiState.getCategory(), "", selected);
     }
 
-    void refreshEmojiItems() { updateEmojiItems(true); }
+    void refreshEmojiItems() { if (emojiPanel != null) emojiPanel.refresh(false); }
 
     void onEmojiCommitted(boolean skinToneChanged) {
-        // Keep the "最近" grid stable during rapid repeated taps; skin-tone changes still refresh immediately.
-        if (skinToneChanged) updateEmojiItems(true);
-    }
-
-    private void updateEmojiAuxBar(boolean searching) {
-        if (emojiAuxBar == null) return;
-        emojiAuxBar.removeAllViews();
-        boolean editable = ((OfflineImeService) getContext()).mayRememberEdit();
-        boolean showCustomAction = !searching && !emojiMarkers && editable
-                && ("收藏".equals(selectedEmojiCategory) || "颜文字".equals(selectedEmojiCategory));
-        if (!searching && !showCustomAction) {
-            emojiAuxBar.setVisibility(GONE);
-            return;
-        }
-        LinearLayout chips = new LinearLayout(getContext());
-        chips.setOrientation(HORIZONTAL);
-        chips.setGravity(Gravity.CENTER_VERTICAL);
-        chips.setPadding(dp(4), dp(2), dp(4), dp(2));
-        if (searching) {
-            for (String tag : EmojiCatalog.SEARCH_HOT_TAGS) {
-                boolean active = tag.equals(shownEmojiQuery);
-                TextView chip = new TextView(getContext());
-                chip.setText(tag);
-                chip.setTextSize(12);
-                chip.setGravity(Gravity.CENTER);
-                chip.setPadding(dp(10), 0, dp(10), 0);
-                chip.setTextColor(active ? theme.accent : theme.text);
-                chip.setBackground(roundRect(active
-                        ? blendColor(theme.key, theme.accent, dark ? 0.24f : 0.14f) : theme.key, 12));
-                chip.setOnClickListener(v -> callback.onKey("快捷搜索表情:" + tag));
-                LayoutParams lp = new LayoutParams(-2, dp(26));
-                lp.setMargins(dp(2), 0, dp(2), 0);
-                chips.addView(chip, lp);
-            }
-        } else {
-            TextView addBtn = new TextView(getContext());
-            addBtn.setText("+ 添加自定义表情 / 颜文字");
-            addBtn.setTextSize(12);
-            addBtn.setGravity(Gravity.CENTER);
-            addBtn.setPadding(dp(12), 0, dp(12), 0);
-            addBtn.setTextColor(theme.accent);
-            addBtn.setBackground(roundRect(blendColor(theme.key, theme.accent, dark ? 0.22f : 0.12f), 12));
-            addBtn.setOnClickListener(v -> callback.onKey("添加自定义表情"));
-            LayoutParams lp = new LayoutParams(-2, dp(26));
-            lp.setMargins(dp(2), 0, dp(2), 0);
-            chips.addView(addBtn, lp);
-        }
-        emojiAuxBar.addView(chips, new android.widget.HorizontalScrollView.LayoutParams(-2, -1));
-        emojiAuxBar.setVisibility(VISIBLE);
-    }
-
-    private void updateEmojiItems(boolean keepScroll) {
-        if (emojiContent == null || emojiGrid == null) return;
-        int first = keepScroll ? emojiContent.getFirstVisiblePosition() : 0;
-        int top = keepScroll && emojiContent.getChildCount() > 0 ? emojiContent.getChildAt(0).getTop() : 0;
-        boolean searching = !shownEmojiQuery.isEmpty() && !emojiMarkers;
-        updateEmojiAuxBar(searching);
-        for (var entry : emojiCategoryTabs.entrySet()) {
-            boolean active = !searching && entry.getKey().equals(selectedEmojiCategory);
-            TextView tab = entry.getValue();
-            tab.setSelected(active);
-            tab.setTextColor(active ? theme.accent : theme.text);
-            tab.setBackground(active ? roundRect(blendColor(theme.key, theme.accent, dark ? 0.24f : 0.12f), 10) : null);
-            if (active && emojiCategories != null) {
-                tab.post(() -> {
-                    if (emojiCategories != null) emojiCategories.scrollTo(0, Math.max(0, tab.getTop() - dp(36)));
-                });
-            }
-        }
-        if (emojiCategories != null) emojiCategories.setVisibility(emojiMarkers ? GONE : VISIBLE);
-
-        EmojiCatalog catalog = EmojiCatalog.get(getContext());
-        android.content.SharedPreferences prefs = emojiPreferences();
-        boolean legacy = renderSettings.getBoolean("emoji_legacy_markers", false);
-        List<String> values;
-        if (emojiMarkers) {
-            values = java.util.Arrays.asList(WeChatEmojiCatalog.values());
-        } else if (searching) {
-            boolean chinese = shownEmojiQuery.codePoints().anyMatch(code -> Character.UnicodeScript.of(code)
-                    == Character.UnicodeScript.HAN);
-            String query = chinese ? HanConverter.get(getContext()).toSimplified(shownEmojiQuery) : shownEmojiQuery;
-            values = EmojiSearch.find(catalog, prefs, query, legacy);
-        } else if ("最近".equals(selectedEmojiCategory)) {
-            values = new java.util.ArrayList<>();
-            java.util.HashSet<String> seenBases = new java.util.HashSet<>();
-            for (String glyph : EmojiPreferences.recent(prefs)) {
-                if (!legacy && WeChatEmojiCatalog.contains(glyph)) continue;
-                if (!EmojiCatalog.visible(glyph) && !EmojiPreferences.isCustomEntry(prefs, glyph)) continue;
-                String base = catalog.base(glyph);
-                if (seenBases.add(base)) values.add(base);
-            }
-            if (values.size() < 24) {
-                for (String fallback : catalog.values("最近")) {
-                    if (seenBases.add(catalog.base(fallback))) values.add(fallback);
-                    if (values.size() >= 30) break;
-                }
-            }
-        } else if ("收藏".equals(selectedEmojiCategory)) {
-            List<String> custom = EmojiPreferences.customEntries(prefs);
-            List<String> favorites = EmojiPreferences.favorites(prefs);
-            favorites.removeIf(glyph -> (!legacy && WeChatEmojiCatalog.contains(glyph))
-                    || (!EmojiCatalog.visible(glyph) && !custom.contains(glyph)));
-            values = new java.util.ArrayList<>();
-            if (!custom.isEmpty()) {
-                values.add(EmojiCatalog.SECTION_PREFIX + "自定义");
-                values.addAll(custom);
-            }
-            if (!favorites.isEmpty()) {
-                if (!custom.isEmpty()) values.add(EmojiCatalog.SECTION_PREFIX + "收藏");
-                for (String fav : favorites) if (!custom.contains(fav)) values.add(fav);
-            }
-        } else {
-            values = catalog.values(selectedEmojiCategory);
-        }
-        float density = getResources().getDisplayMetrics().density;
-        int gridWidth = Math.round(((View) emojiContent.getParent()).getWidth() / density);
-        if (gridWidth == 0) {
-            int horizontalPadding = Math.round((getPaddingLeft() + getPaddingRight()) / density);
-            gridWidth = KeyboardPlacement.width(getContext(), renderSettings) - horizontalPadding
-                    - (emojiMarkers ? 0 : 48);
-        }
-        emojiGrid.submit(values, gridWidth);
-        emojiContent.setVisibility(values.isEmpty() ? GONE : VISIBLE);
-        emojiEmpty.setVisibility(values.isEmpty() ? VISIBLE : GONE);
-        emojiEmpty.setText(searching ? "没有找到表情" : "长按表情可收藏或选择肤色");
-        if (!values.isEmpty()) emojiContent.setSelectionFromTop(Math.min(first, emojiGrid.getCount() - 1), top);
-    }
-
-    private void showEmojiMenu(View anchor, String glyph) {
-        EmojiCatalog catalog = EmojiCatalog.get(getContext());
-        android.content.SharedPreferences prefs = emojiPreferences();
-        List<String> tones = catalog.skinTones(glyph);
-        boolean editable = ((OfflineImeService) getContext()).mayRememberEdit();
-        if (tones.isEmpty() && !editable) return;
-        RoundedCardPopup menu = RoundedCardPopup.keyboard(getContext(), catalog.description(glyph), theme);
-        String preferred = EmojiPreferences.preferred(prefs, catalog, glyph);
-        for (String tone : tones) {
-            menu.item(tone, catalog.description(tone), null, tone.equals(preferred), false,
-                    () -> callback.onKey("表情肤色:" + tone));
-        }
-        if (editable) {
-            boolean isCustom = EmojiPreferences.isCustomEntry(prefs, glyph);
-            if (!isCustom) {
-                List<String> favorites = EmojiPreferences.favorites(prefs);
-                int index = favorites.indexOf(glyph);
-                menu.item(index < 0 ? "收藏" : "取消收藏", null, null, false, false,
-                        () -> callback.onKey("收藏表情:" + glyph));
-                if ("收藏".equals(selectedEmojiCategory) && shownEmojiQuery.isEmpty()) {
-                    if (index > 0) menu.item("向前移动", null, null, false, false,
-                            () -> callback.onKey("表情前移:" + glyph));
-                    if (index >= 0 && index + 1 < favorites.size()) menu.item("向后移动", null, null, false, false,
-                            () -> callback.onKey("表情后移:" + glyph));
-                }
-            } else {
-                menu.item("删除自定义表情", null, null, false, true,
-                        () -> callback.onKey("删除自定义表情:" + glyph));
-            }
-            if ("最近".equals(selectedEmojiCategory) && shownEmojiQuery.isEmpty()) {
-                String base = catalog.base(glyph);
-                boolean inRecent = false;
-                for (String item : EmojiPreferences.recent(prefs)) {
-                    if (item.equals(glyph) || catalog.base(item).equals(base)) { inRecent = true; break; }
-                }
-                if (inRecent) {
-                    menu.item("从最近移除", null, null, false, false,
-                            () -> callback.onKey("移除最近表情:" + glyph));
-                }
-            }
-            if ("收藏".equals(selectedEmojiCategory) || "颜文字".equals(selectedEmojiCategory)
-                    || "组合".equals(selectedEmojiCategory)) {
-                menu.item("添加自定义表情", null, null, false, false,
-                        () -> callback.onKey("添加自定义表情"));
-            }
-        }
-        showCardMenu(anchor, menu);
+        // Ordinary commits leave tiles in place so rapid repeats hit the same glyph.
+        if (skinToneChanged && emojiPanel != null) emojiPanel.refresh(true);
     }
 
     private void showEmojiToolbar() {
@@ -3048,7 +2569,7 @@ public final class KeyboardView extends LinearLayout {
         LinearLayout row = new KeyTouchRow(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
         boolean searching = !shownEmojiQuery.isEmpty() && !emojiMarkers;
-        int expandIcon = browsingPanelExpanded ? R.drawable.ic_panel_collapse : R.drawable.ic_panel_expand;
+        int expandIcon = emojiExpanded ? R.drawable.ic_panel_collapse : R.drawable.ic_panel_expand;
         if (searching) {
             LinearLayout chip = new LinearLayout(getContext());
             chip.setOrientation(HORIZONTAL);
@@ -3085,11 +2606,11 @@ public final class KeyboardView extends LinearLayout {
             chipLp.setMargins(dp(4), 0, dp(4), 0);
             row.addView(chip, chipLp);
             addFixedCompactPanelIconCell(row, expandIcon,
-                    browsingPanelExpanded ? "恢复默认面板高度" : "展开面板高度",
-                    browsingPanelExpanded, 36, this::toggleBrowsingPanelExpanded);
+                    emojiExpanded ? "恢复默认面板高度" : "展开面板高度",
+                    emojiExpanded, 36, this::toggleEmojiHeight);
             View deleteCell = addFixedCompactPanelIconCell(row, R.drawable.ic_key_backspace,
                     "退格", false, 38, () -> callback.onKey("⌫"));
-            bindRepeatDelete(deleteCell);
+            gestures.bindDelete(deleteCell);
             addFixedCompactPanelCell(row, "返回", "返回键盘", false, 13, 44, () -> callback.onKey("返回表情"));
         } else {
             for (String action : new String[]{"符号", "剪贴板"})
@@ -3102,12 +2623,14 @@ public final class KeyboardView extends LinearLayout {
                 addCompactPanelCell(row, "Emoji", "系统表情", !emojiMarkers, 12, () -> callback.onKey("表情样式:system"));
                 addCompactPanelCell(row, "黄脸", "黄脸文字标记", emojiMarkers, 12, () -> callback.onKey("表情样式:wechat"));
             }
+            addCompactPanelCell(row, "大小", "表情大小", false, 13,
+                    () -> { if (emojiPanel != null) emojiPanel.chooseSize(toolbarRow); });
             addCompactPanelIconCell(row, expandIcon,
-                    browsingPanelExpanded ? "恢复默认面板高度" : "展开面板高度",
-                    browsingPanelExpanded, this::toggleBrowsingPanelExpanded);
+                    emojiExpanded ? "恢复默认面板高度" : "展开面板高度",
+                    emojiExpanded, this::toggleEmojiHeight);
             View deleteCell = addCompactPanelIconCell(row, R.drawable.ic_key_backspace,
                     "退格", false, () -> callback.onKey("⌫"));
-            bindRepeatDelete(deleteCell);
+            gestures.bindDelete(deleteCell);
             addCompactPanelCell(row, "返回", "返回键盘", false, 13, () -> callback.onKey("返回表情"));
         }
         toolbarRow.addView(row, new LayoutParams(-1, -1));
@@ -3144,7 +2667,12 @@ public final class KeyboardView extends LinearLayout {
 
     private void toggleBrowsingPanelExpanded() {
         browsingPanelExpanded = !browsingPanelExpanded;
-        if (emojiPanelShown) showEmojiToolbar();
+        requestLayout();
+    }
+
+    private void toggleEmojiHeight() {
+        emojiExpanded = !emojiExpanded;
+        if (emojiPanel != null) showEmojiToolbar();
         requestLayout();
     }
 
@@ -3192,74 +2720,6 @@ public final class KeyboardView extends LinearLayout {
                 : null);
     }
 
-    private void bindRepeatDelete(View view) {
-        final Runnable[] repeater = new Runnable[1];
-        final boolean[] repeating = {false};
-        repeater[0] = () -> {
-            repeating[0] = true;
-            callback.onKey("⌫");
-            view.postDelayed(repeater[0], 55L);
-        };
-        view.setOnTouchListener((v, event) -> {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    repeating[0] = false;
-                    v.setPressed(true);
-                    ((OfflineImeService) getContext()).beginDeleteRun();
-                    v.postDelayed(repeater[0], android.view.ViewConfiguration.getLongPressTimeout());
-                    return true;
-                case MotionEvent.ACTION_UP:
-                    v.removeCallbacks(repeater[0]);
-                    v.setPressed(false);
-                    if (!repeating[0]) v.performClick();
-                    return true;
-                case MotionEvent.ACTION_CANCEL:
-                    v.removeCallbacks(repeater[0]);
-                    v.setPressed(false);
-                    return true;
-                default:
-                    return false;
-            }
-        });
-    }
-
-    private ScrollView buildEmojiCategoryRail(String selected) {
-        ScrollView scroll = new ScrollView(getContext());
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
-        LinearLayout column = new LinearLayout(getContext());
-        column.setOrientation(VERTICAL);
-        column.setPadding(dp(1), dp(2), dp(3), dp(2));
-        emojiCategoryTabs.clear();
-        String[] categories = EmojiCatalog.CATEGORIES;
-        for (int i = 0; i < categories.length; i++) {
-            final String value = categories[i];
-            boolean wordTab = "最近".equals(value) || "收藏".equals(value)
-                    || "颜文字".equals(value) || "组合".equals(value) || "装饰".equals(value);
-            boolean active = value.equals(selected);
-            TextView tab = new TextView(getContext());
-            tab.setText(EmojiCatalog.categoryLabel(value));
-            tab.setTextSize(wordTab ? 12 : 19);
-            tab.setGravity(Gravity.CENTER);
-            tab.setSingleLine(true);
-            tab.setContentDescription(value);
-            tab.setSelected(active);
-            tab.setPadding(dp(2), 0, dp(2), 0);
-            tab.setTextColor(active ? theme.accent : theme.text);
-            tab.setBackground(active
-                    ? roundRect(blendColor(theme.key, theme.accent, dark ? 0.24f : 0.12f), 10)
-                    : null);
-            tab.setOnClickListener(v -> callback.onKey("表情分类:" + value));
-            LayoutParams lp = new LayoutParams(-1, dp(36));
-            lp.setMargins(0, dp(1), 0, dp(1));
-            column.addView(tab, lp);
-            emojiCategoryTabs.put(value, tab);
-            if (active) tab.post(() -> scroll.scrollTo(0, Math.max(0, tab.getTop() - dp(36))));
-        }
-        scroll.addView(column, new ScrollView.LayoutParams(-1, -2));
-        return scroll;
-    }
-
     boolean dismissActiveMenu() {
         if (activeMenu == null) return false;
         activeMenu.dismiss();
@@ -3275,27 +2735,20 @@ public final class KeyboardView extends LinearLayout {
         editorPanel = null;
         voicePanel = null;
         if (symbolPanelShown && symbolContent != null) savedSymbolScroll = symbolContent.getScrollY();
-        if (emojiPanelShown && emojiContent != null) {
-            savedEmojiPosition = emojiContent.getFirstVisiblePosition();
-            savedEmojiTop = emojiContent.getChildCount() == 0 ? 0 : emojiContent.getChildAt(0).getTop();
+        if (emojiPanel != null) {
+            emojiPanel.dispose();
+            emojiPanel = null;
         }
         symbolPanelShown = false;
         symbolContent = null;
         symbolGrid = null;
         symbolCategoryTabs.clear();
-        emojiPanelShown = false;
-        emojiContent = null;
-        emojiGrid = null;
-        emojiEmpty = null;
-        emojiCategories = null;
-        emojiCategoryTabs.clear();
         letterButtons.clear();
         qwertyLetters.clear();
         editorActionKeys.clear();
         qwertyShifts.clear();
         tabletCapsKey = null;
-        typingRowCount = 0;
-        typingCapRows = 0;
+        typingRows = null;
         keyLayoutRefreshPending = false;
         ((OfflineImeService) getContext()).keyInputOrder().cancelAll();
         ninePathTouched = false;
@@ -3487,6 +2940,7 @@ public final class KeyboardView extends LinearLayout {
     }
 
     @Override protected void onDetachedFromWindow() {
+        gestures.cancel();
         ((OfflineImeService) getContext()).onKeyboardViewDetached(this);
         if (activeMenu != null) activeMenu.dismiss();
         ninePathTouched = false;
@@ -3609,84 +3063,27 @@ public final class KeyboardView extends LinearLayout {
         setPivotX(oneHand ? width : width / 2f);
     }
 
-    private int browsingPanelTargetHeight() {
-        int screenHeight = KeyboardPlacement.availableHeightDp(getContext());
-        if (browsingPanelExpanded) {
-            int expandedDp = Math.round(screenHeight * (isLandscapeLayout() ? 0.56f : 0.50f));
-            return dp(Math.max(isLandscapeLayout() ? 260 : 360, expandedDp)) + safeBottomInset;
-        }
-        int minDp = floatingLandscape ? (isLandscapeLayout() ? 220 : 280)
-                : (isLandscapeLayout() ? 240 : 316);
-        int cappedMin = Math.min(minDp, Math.round(screenHeight * (isLandscapeLayout() ? 0.52f : 0.44f)));
-        return dp(cappedMin) + safeBottomInset;
-    }
-
     @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        // Measure typing layouts and regular panels cleanly while preserving usable height
-        // above system navigation insets and giving emoji/clipboard panels comfortable space.
         boolean writing = handwritingPanel != null;
-        int target;
-        if (writing) {
-            target = handwritingTargetHeight();
-        } else {
-            // Toolbar, clipboard, emoji and other panels all render inside the
-            // user-configured keyboard height. Panels scroll instead of growing
-            // the keyboard, so the key area never shifts when a panel opens.
-            target = Math.max(0, preferredMinHeight) + safeBottomInset;
-            int maxTarget = dp(Math.round(KeyboardPlacement.availableHeightDp(getContext())
-                    * (isLandscapeLayout() ? 0.65f : 0.78f)));
-            if (maxTarget > 0) target = Math.min(target, maxTarget);
+        int desired = writing ? handwritingTargetHeight() : KeyboardSizing.typingHeight(
+                preferredMinHeight, safeBottomInset, KeyboardPlacement.availableHeightDp(getContext()),
+                isLandscapeLayout(), getResources().getDisplayMetrics().density);
+        if (emojiPanel != null && emojiExpanded) {
+            desired = Math.max(desired, dp(KeyboardPlacement.availableHeightDp(getContext())));
         }
-        int heightMode = MeasureSpec.getMode(heightMeasureSpec);
-        int available = MeasureSpec.getSize(heightMeasureSpec);
-        if (heightMode == MeasureSpec.EXACTLY) target = available;
-        else if (heightMode == MeasureSpec.AT_MOST && available > 0) {
-            target = writing && handwritingFullscreen ? available : Math.min(target, available);
-        }
-        limitTypingRowHeight(target);
+        int target = KeyboardSizing.measure(desired, MeasureSpec.getMode(heightMeasureSpec),
+                MeasureSpec.getSize(heightMeasureSpec), writing && handwritingFullscreen);
+        if (typingRows != null) typingRows.constrain(this, keyboardOverflowSpace, target);
         setMinimumHeight(target);
         int exactHeightSpec = MeasureSpec.makeMeasureSpec(target, MeasureSpec.EXACTLY);
         super.onMeasure(widthMeasureSpec, exactHeightSpec);
         setMeasuredDimension(getMeasuredWidth(), target);
     }
 
-    private void addKeyboardOverflowSpace() {
+    private void addKeyboardOverflowSpace(TypingRows rows) {
+        typingRows = rows;
         keyboardOverflowSpace = new View(getContext());
         keyboardOverflowSpace.setVisibility(GONE);
         addView(keyboardOverflowSpace, new LayoutParams(-1, 0, 1f));
-    }
-
-    private void limitTypingRowHeight(int target) {
-        if (keyboardOverflowSpace == null || keyboardOverflowSpace.getParent() != this) return;
-        int rowCount = typingRowCount;
-        int capRows = typingCapRows;
-        if (rowCount <= 0 || capRows <= 0) return;
-        int start = indexOfChild(keyboardOverflowSpace) + 1;
-        if (start < 1 || getChildCount() < start + rowCount) return;
-        int fixed = getPaddingTop() + getPaddingBottom();
-        for (int i = 0; i < getChildCount(); i++) {
-            if (i >= start && i < start + rowCount) continue;
-            View child = getChildAt(i);
-            if (child == keyboardOverflowSpace || child.getVisibility() == GONE) continue;
-            fixed += Math.max(0, ((LayoutParams) child.getLayoutParams()).height);
-        }
-        int rowHeight = dp(rowCount == 1 ? 96 : 100);
-        float weightSum = 0f;
-        for (int i = 0; i < rowCount; i++) {
-            weightSum += i < typingRowWeights.length && typingRowWeights[i] > 0f ? typingRowWeights[i] : 1f;
-        }
-        int cappedTotal = rowCount == 1 ? rowHeight * capRows : Math.round(rowHeight * weightSum);
-        boolean overflow = target - fixed > cappedTotal;
-        keyboardOverflowSpace.setVisibility(overflow ? VISIBLE : GONE);
-        for (int i = 0; i < rowCount; i++) {
-            LayoutParams params = (LayoutParams) getChildAt(start + i).getLayoutParams();
-            float baseWeight = i < typingRowWeights.length && typingRowWeights[i] > 0f ? typingRowWeights[i] : 1f;
-            int height = overflow ? (rowCount == 1 ? cappedTotal : Math.round(rowHeight * baseWeight)) : 0;
-            float weight = overflow ? 0f : baseWeight;
-            if (params.height != height || params.weight != weight) {
-                params.height = height;
-                params.weight = weight;
-            }
-        }
     }
 }

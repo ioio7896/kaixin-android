@@ -1,0 +1,279 @@
+# 开心输入法 Android · 277 条 · 工具生成，详见 ../life-expansion.md
+# amzxyz 万象拼音（CC BY 4.0）及项目编辑数据，分数为本项目候选排序值。
+不知道	bu zhi dao	9230
+什么时候	shen me shi hou	9230
+你到哪了	ni dao na le	9230
+你在哪	ni zai na	9230
+你在哪里	ni zai na li	9230
+到家没	dao jia mei	9230
+可以吗	ke yi ma	9230
+在吗	zai ma	9230
+好的	hao de	9230
+我不知道	wo bu zhi dao	9230
+我到了	wo dao le	9230
+我到家了	wo dao jia le	9230
+我知道了	wo zhi dao le	9230
+收到了	shou dao le	9230
+没事	mei shi	9230
+没关系	mei guan xi	9230
+没问题	mei wen ti	9230
+等一下	deng yi xia	9230
+等我一下	deng wo yi xia	9230
+谢谢你	xie xie ni	9230
+不在	bu zai	9070
+我的	wo de	9070
+下班了	xia ban le	8860
+下班了吗	xia ban le ma	8860
+下班没	xia ban mei	8860
+你吃了吗	ni chi le ma	8860
+你在吗	ni zai ma	8860
+你在干嘛	ni zai gan ma	8860
+你还好吗	ni hai hao ma	8860
+先这样	xian zhe yang	8860
+到了吗	dao le ma	8860
+到了没	dao le mei	8860
+到了没有	dao le mei you	8860
+到家了吗	dao jia le ma	8860
+吃了吗	chi le ma	8860
+吃了没	chi le mei	8860
+吃饭了吗	chi fan le ma	8860
+在干嘛呢	zai gan ma ne	8860
+在路上	zai lu shang	8860
+好的好的	hao de hao de	8860
+忙不忙	mang bu mang	8860
+快到了	kuai dao le	8860
+我下班了	wo xia ban le	8860
+我在路上	wo zai lu shang	8860
+我快到了	wo kuai dao le	8860
+我马上到	wo ma shang dao	8860
+我马上来	wo ma shang lai	8860
+明天见	ming tian jian	8860
+晚安	wan an	8860
+注意安全	zhu yi an quan	8860
+等一下啊	deng yi xia a	8860
+等会儿	deng hui er	8860
+等我	deng wo	8860
+路上小心	lu shang xiao xin	8860
+辛苦了	xin ku le	8860
+一会就到	yi hui jiu dao	8520
+不着急	bu zhao ji	8520
+你先忙	ni xian mang	8520
+你先忙吧	ni xian mang ba	8520
+你先走吧	ni xian zou ba	8520
+你回去吧	ni hui qu ba	8520
+你在哪呢	ni zai na ne	8520
+先休息	xian xiu xi	8520
+几点到	ji dian dao	8520
+出发了吗	chu fa le ma	8520
+出门了吗	chu men le ma	8520
+刚出门	gang chu men	8520
+刚到家	gang dao jia	8520
+别着急	bie zhao ji	8520
+到哪了	dao na le	8520
+回来了吗	hui lai le ma	8520
+好好休息	hao hao xiu xi	8520
+已经到了	yi jing dao le	8520
+我回家了	wo hui jia le	8520
+我回来了	wo hui lai le	8520
+我在楼下	wo zai lou xia	8520
+我等你	wo deng ni	8520
+改天聊	gai tian liao	8520
+放心吧	fang xin ba	8520
+早点休息	zao dian xiu xi	8520
+早点睡	zao dian shui	8520
+明天再说	ming tian zai shuo	8520
+晚点再说	wan dian zai shuo	8520
+晚点聊	wan dian liao	8520
+用不着	yong bu zhao	8520
+睡不着	shui bu zhao	8520
+睡了吗	shui le ma	8520
+睡了没	shui le mei	8520
+睡着了	shui zhao le	8520
+稍等一下	shao deng yi xia	8520
+等会再说	deng hui zai shuo	8520
+等我一会	deng wo yi hui	8520
+还有多久	hai you duo jiu	8520
+还没睡	hai mei shui	8520
+马上回来	ma shang hui lai	8520
+一会儿见	yi hui er jian	8130
+一路平安	yi lu ping an	8130
+下楼吧	xia lou ba	8130
+不用等我	bu yong deng wo	8130
+你有空吗	ni you kong ma	8130
+先走了	xian zou le	8130
+几点出发	ji dian chu fa	8130
+几点见	ji dian jian	8130
+到了叫我	dao le jiao wo	8130
+到了说声	dao le shuo sheng	8130
+到哪儿了	dao na er le	8130
+哪儿见	na er jian	8130
+回头见	hui tou jian	8130
+在家吗	zai jia ma	8130
+忙完了吗	mang wan le ma	8130
+想你了	xiang ni le	8130
+我先睡了	wo xian shui le	8130
+我先走了	wo xian zou le	8130
+我出门了	wo chu men le	8130
+我去接你	wo qu jie ni	8130
+我在上班	wo zai shang ban	8130
+我在家	wo zai jia	8130
+我在开会	wo zai kai hui	8130
+我想你了	wo xiang ni le	8130
+我来接你	wo lai jie ni	8130
+拜拜	bai bai	8130
+改天再约	gai tian zai yue	8130
+方便吗	fang bian ma	8130
+方便接吗	fang bian jie ma	8130
+早点睡吧	zao dian shui ba	8130
+明天有空	ming tian you kong	8130
+明早见	ming zao jian	8130
+有时间吗	you shi jian ma	8130
+有空再聊	you kong zai liao	8130
+有空吗	you kong ma	8130
+来接我	lai jie wo	8130
+睡个好觉	shui ge hao jiao	8130
+等你消息	deng ni xiao xi	8130
+等我回去	deng wo hui qu	8130
+门口见	men kou jian	8130
+马上就到	ma shang jiu dao	8130
+不太清楚	bu tai qing chu	7840
+不好意思	bu hao yi si	7840
+不客气	bu ke qi	7840
+为什么呢	wei shen me ne	7840
+你决定	ni jue ding	7840
+你看一下	ni kan yi xia	7840
+你觉得呢	ni jue de ne	7840
+你说呢	ni shuo ne	7840
+你说得对	ni shuo de dui	7840
+再说一遍	zai shuo yi bian	7840
+听不清	ting bu qing	7840
+听不见	ting bu jian	7840
+听到了	ting dao le	7840
+太好了	tai hao le	7840
+太感谢了	tai gan xie le	7840
+好不好	hao bu hao	7840
+好嘞	hao lei	7840
+好的呀	hao de ya	7840
+帮个忙	bang ge mang	7840
+帮我看看	bang wo kan kan	7840
+帮我问问	bang wo wen wen	7840
+忘记了	wang ji le	7840
+怎么回事	zen me hui shi	7840
+怎么说呢	zen me shuo ne	7840
+我也是	wo ye shi	7840
+我也觉得	wo ye jue de	7840
+我去看看	wo qu kan kan	7840
+我忘了	wo wang le	7840
+我看看	wo kan kan	7840
+我试试	wo shi shi	7840
+找不到	zhao bu dao	7840
+找不着	zhao bu zhao	7840
+抱歉	bao qian	7840
+挺好的	ting hao de	7840
+明白了	ming bai le	7840
+没事的	mei shi de	7840
+没听清	mei ting qing	7840
+没收到	mei shou dao	7840
+没看见	mei kan jian	7840
+清楚了	qing chu le	7840
+看到了	kan dao le	7840
+看情况	kan qing kuang	7840
+真的假的	zhen de jia de	7840
+真的吗	zhen de ma	7840
+行不行	xing bu xing	7840
+要不要	yao bu yao	7840
+试一下	shi yi xia	7840
+说一下	shuo yi xia	7840
+说得对	shuo de dui	7840
+谢谢啦	xie xie la	7840
+辛苦啦	xin ku la	7840
+那就好	na jiu hao	7840
+都可以	dou ke yi	7840
+都行	dou xing	7840
+麻烦你了	ma fan ni le	7840
+你在哪儿	ni zai na er	7470
+报平安	bao ping an	7470
+说一声	shuo yi sheng	7470
+一起吃饭	yi qi chi fan	7250
+上班了	shang ban le	7250
+不方便	bu fang bian	7250
+不用了	bu yong le	7250
+今晚吃啥	jin wan chi sha	7250
+你先吃饭	ni xian chi fan	7250
+你到了	ni dao le	7250
+你到了吗	ni dao le ma	7250
+你想吃啥	ni xiang chi sha	7250
+先忙吧	xian mang ba	7250
+出门了	chu men le	7250
+刚睡醒	gang shui xing	7250
+刚醒	gang xing	7250
+别忘了	bie wang le	7250
+到家了	dao jia le	7250
+可以的	ke yi de	7250
+吃完了吗	chi wan le ma	7250
+吃饱了	chi bao le	7250
+回个电话	hui ge dian hua	7250
+在忙吗	zai mang ma	7250
+够不着	gou bu zhao	7250
+帮我拿下	bang wo na xia	7250
+我也想	wo ye xiang	7250
+我吃过了	wo chi guo le	7250
+我在门口	wo zai men kou	7250
+我知道	wo zhi dao	7250
+我走了	wo zou le	7250
+我还在	wo hai zai	7250
+打不开	da bu kai	7250
+收不到	shou bu dao	7250
+改天吧	gai tian ba	7250
+早点回来	zao dian hui lai	7250
+晚点回你	wan dian hui ni	7250
+晚点说	wan dian shuo	7250
+有点累	you dian lei	7250
+没听到	mei ting dao	7250
+没空啊	mei kong a	7250
+没问题的	mei wen ti de	7250
+注意身体	zhu yi shen ti	7250
+给我回电	gei wo hui dian	7250
+行吧	xing ba	7250
+记得吃饭	ji de chi fan	7250
+请稍等	qing shao deng	7250
+起床了吗	qi chuang le ma	7250
+辛苦辛苦	xin ku xin ku	7250
+还没到	hai mei dao	7250
+还没吃	hai mei chi	7250
+进不去	jin bu qu	7250
+你说吧	ni shuo ba	6380
+充满了	chong man le	6380
+再试试	zai shi shi	6380
+刚看到	gang kan dao	6380
+发小	fa xiao	6380
+发错了	fa cuo le	6380
+吃瓜	chi gua	6380
+听不懂	ting bu dong	6380
+哈哈哈	ha ha ha	6380
+啥时候	sha shi hou	6380
+回聊	hui liao	6380
+好开心	hao kai xin	6380
+容易吗	rong yi ma	6380
+开黑	kai hei	6380
+怎么办呢	zen me ban ne	6380
+我想想	wo xiang xiang	6380
+我来吧	wo lai ba	6380
+改天再聊	gai tian zai liao	6380
+更方便	geng fang bian	6380
+有事吗	you shi ma	6380
+有空聊	you kong liao	6380
+没信号	mei xin hao	6380
+没时间	mei shi jian	6380
+没电了	mei dian le	6380
+没睡醒	mei shui xing	6380
+真不错	zhen bu cuo	6380
+睡得着	shui de zhao	6380
+秒回	miao hui	6380
+笑死我了	xiao si wo le	6380
+聊天记录	liao tian ji lu	6380
+落下了	luo xia le	6380
+问一下	wen yi xia	6380
+了吗	le ma	3680
+借个	jie ge	3680
+就到	jiu dao	3680

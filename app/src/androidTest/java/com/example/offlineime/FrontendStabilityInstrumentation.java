@@ -154,7 +154,12 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                     click("返回键盘"); await("q");
                     screenshot("toolbar-deduplicated");
                 } finally {
-                    store.clear(); store.restore(original);
+                    try {
+                        store.releaseMemory();
+                        store.clear(); store.restore(original);
+                    } finally {
+                        store.close();
+                    }
                 }
             });
             test("23_custom_toolbar_and_dismiss", () -> {
@@ -188,28 +193,118 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                 for (int i = 0; i < entries.length; i++) editor.remove("toolbar_item_" + i);
                 editor.commit();
             });
-            test("00_emoji_and_kaomoji", () -> {
-                fresh(InputType.TYPE_CLASS_TEXT); click("😊"); await("笑脸"); click("颜文字");
-                tap("(^_^)"); require("(^_^)".equals(text()), "Kaomoji not committed intact");
-                await("(^_^)"); screenshot("kaomoji");
-                android.content.SharedPreferences emojiPrefs = getTargetContext().getSharedPreferences("emoji", Context.MODE_PRIVATE);
-                boolean favorite = emojiPrefs.getBoolean("favorite_(^_^)", false);
-                emojiPrefs.edit().putBoolean("favorite_(^_^)", false).commit();
-                touch(bounds("(^_^)"), 700, 350);
-                await("(^_^)"); require(has("收藏"), "Favorites inaccessible");
-                tap("(^_^)"); require("(^_^)(^_^)".equals(text()), "Favorite kaomoji not committed");
-                emojiPrefs.edit().putBoolean("favorite_(^_^)", favorite).commit();
-                click("最近"); await("(^_^)"); screenshot("emoji-recent");
-                click("笑脸"); await("😀"); screenshot("emoji-faces");
-                for (int i = 0; i < 32 && !has("😾"); i++) {
-                    for (AccessibilityWindowInfo window : ui.getWindows()) {
-                        if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) scrollContent(window.getRoot());
+            test("51_emoji_worker_and_search", () -> {
+                SharedPreferences prefs = getTargetContext().getSharedPreferences("emoji", Context.MODE_PRIVATE);
+                EmojiWork.Request request = new EmojiWork.Request();
+                CountDownLatch done = new CountDownLatch(1);
+                java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+                AtomicReference<String> result = new AtomicReference<>();
+                runOnMainSync(() -> {
+                    request.submit(() -> "stale", value -> {
+                        result.set("stale"); done.countDown(); return kotlin.Unit.INSTANCE;
+                    });
+                    request.submit(() -> {
+                        if (attempts.incrementAndGet() == 1) throw new IllegalStateException("transient");
+                        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return "blocked UI";
+                        EmojiLayouts pages = new EmojiLayouts(getTargetContext(), prefs);
+                        EmojiLayouts.Key key = new EmojiLayouts.Key("笑脸", 342, EmojiSize.MEDIUM, 0);
+                        EmojiLayouts.Page first = pages.load(key, "", false);
+                        if (first != pages.load(key, "", false)) return "layout cache miss";
+                        if (first == pages.load(new EmojiLayouts.Key("笑脸", 342, EmojiSize.LARGE, 0), "", false))
+                            return "stale size";
+                        if (first == pages.load(new EmojiLayouts.Key("笑脸", 342, EmojiSize.MEDIUM, 1), "", false))
+                            return "stale tone";
+                        EmojiCatalog catalog = first.getCatalog();
+                        if (!EmojiSearch.INSTANCE.find(catalog, prefs, "xiaban", false).contains("ε=ε=┌( >_<)┘"))
+                            return "missing kaomoji";
+                        if (!EmojiSearch.INSTANCE.find(catalog, prefs, "❤️", false).contains("❤️"))
+                            return "missing emoji";
+                        return "ok";
+                    }, value -> {
+                        result.set(value); done.countDown(); return kotlin.Unit.INSTANCE;
+                    });
+                });
+                require(done.await(10, TimeUnit.SECONDS) && "ok".equals(result.get()) && attempts.get() == 2,
+                        "Emoji retry, cache or JNI search failed: " + result.get() + " attempts=" + attempts);
+            });
+            test("52_emoji_size_height_and_favorite_drag", () -> {
+                SharedPreferences prefs = getTargetContext().getSharedPreferences("emoji", Context.MODE_PRIVATE);
+                Map<String, ?> original = prefs.getAll();
+                try {
+                    prefs.edit().clear().putString("favorites_v2", "[\"😀\",\"😂\",\"😊\"]").commit();
+                    fresh(InputType.TYPE_CLASS_TEXT);
+                    click("😊"); await("默认推荐");
+                    Rect normal = bounds("展开面板高度");
+                    click("展开面板高度");
+                    require(bounds("恢复默认面板高度").top < normal.top - 30 * density(), "Panel did not expand");
+                    click("恢复默认面板高度");
+                    require(Math.abs(bounds("展开面板高度").top - normal.top) < 5 * density(), "Panel height was not restored");
+                    click("表情大小"); clickDialog("小");
+                    int small = bounds("😂").height();
+                    click("表情大小"); clickDialog("大");
+                    require(bounds("😂").height() > small, "Large tile did not grow");
+                    click("收藏"); await("收藏表情"); click("拖动排序"); await("完成排序");
+                    Rect source = bounds("嘿嘿"), target = bounds("😂");
+                    long down = SystemClock.uptimeMillis();
+                    inject(down, MotionEvent.ACTION_DOWN, source.centerX(), source.centerY());
+                    pause(android.view.ViewConfiguration.getLongPressTimeout() + 300);
+                    for (int step = 1; step <= 8; step++) {
+                        inject(down, MotionEvent.ACTION_MOVE, source.centerX() +
+                                (target.centerX() - source.centerX()) * step / 8f, target.centerY());
+                        pause(40);
                     }
-                    pause(350);
+                    inject(down, MotionEvent.ACTION_UP, target.centerX(), target.centerY());
+                    actions++; pause(550);
+                    require(EmojiPreferences.favorites(prefs).equals(java.util.Arrays.asList("😂", "😀", "😊")),
+                            "Drag did not persist favorite order");
+                    click("完成排序"); tap("😂"); tap("😂");
+                    require("😂😂".equals(text()), "Fast repeated taps moved or lost a favorite");
+                    click("最近"); await("最近使用"); await("默认推荐");
+                    click("返回键盘"); awaitKey("q");
+                } finally {
+                    restorePreferences(prefs, original);
                 }
-                await("😾"); tap("😾");
-                require(text().endsWith("😾"), "Scrolled emoji not committed");
-                click("返回"); await("q");
+            });
+            test("00_emoji_and_kaomoji", () -> {
+                SharedPreferences emojiPrefs = getTargetContext().getSharedPreferences("emoji", Context.MODE_PRIVATE);
+                Map<String, ?> original = emojiPrefs.getAll();
+                try {
+                    emojiPrefs.edit().putString("favorites_v2", "[]").commit();
+                    fresh(InputType.TYPE_CLASS_TEXT); click("😊"); await("笑脸"); click("颜文字");
+                    tap("(^_^)"); require("(^_^)".equals(text()), "Kaomoji not committed intact");
+                    await("(^_^)"); screenshot("kaomoji");
+                    touch(bounds("(^_^)"), 700, 350);
+                    awaitApp("开心微笑");
+                    screenshot("emoji-preview");
+                    AccessibilityNodeInfo save = waitAppNode("收藏", false);
+                    Rect saveBounds = new Rect();
+                    save.getBoundsInScreen(saveBounds);
+                    touch(saveBounds, 25, 0);
+                    long untilSaved = SystemClock.uptimeMillis() + 2000;
+                    while (!EmojiPreferences.favorites(emojiPrefs).contains("(^_^)") &&
+                            SystemClock.uptimeMillis() < untilSaved) pause(25);
+                    require(EmojiPreferences.favorites(emojiPrefs).contains("(^_^)"),
+                            "Favorite was not saved at " + saveBounds + " clickable=" + save.isClickable()
+                            + " menuOpen=" + appHasPrefix("开心微笑"));
+                    click("收藏"); await("(^_^)");
+                    tap("(^_^)"); require("(^_^)(^_^)".equals(text()), "Favorite kaomoji not committed");
+                    click("最近"); await("(^_^)"); screenshot("emoji-recent");
+                    click("笑脸"); await("嘿嘿"); screenshot("emoji-faces");
+                    for (int i = 0; i < 32 && !has("😾"); i++) {
+                        for (AccessibilityWindowInfo window : ui.getWindows()) {
+                            if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD)
+                                scrollContent(window.getRoot(), "android.widget.ListView");
+                        }
+                        pause(350);
+                    }
+                    await("😾"); tap("😾");
+                    require(text().endsWith("😾"), "Scrolled emoji not committed");
+                    click("颜文字"); await("(^_^)");
+                    click("笑脸"); await("😾");
+                    click("返回键盘"); awaitKey("q");
+                } finally {
+                    restorePreferences(emojiPrefs, original);
+                }
             });
             test("01_qwerty_rapid_input", () -> {
                 fresh(InputType.TYPE_CLASS_TEXT);
@@ -224,7 +319,7 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
             test("02_nine_candidates_and_geometry", () -> {
                 fresh(InputType.TYPE_CLASS_TEXT); choose("中文 9键");
                 Rect before = bounds("ABC");
-                Rect delete = bounds("退格删除"), retry = bounds("清空尚未上屏的拼音，不删除已输入文字"), split = bounds("在当前拼音位置插入分隔符");
+                Rect delete = bounds("退格删除"), retry = bounds("清空尚未上屏的拼音或笔画，不删除已输入文字"), split = bounds("在当前拼音位置插入分隔符");
                 require(delete.top < retry.top && retry.top < split.top, "Side controls are not in Sogou order");
                 require(Math.abs(delete.height() - split.height()) <= 2, "Side control heights differ");
                 Rect symbols = bounds("符号"), digits = bounds("123"), space = bounds("空格"), language = bounds("中/英"), enter = bounds("下一项");
@@ -238,14 +333,14 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                 require(has("候选词 你好") || has("首选候选词 你好"), "64426 did not expose 你好");
                 Rect after = bounds("ABC");
                 require(Math.abs(after.top - before.top) <= 2 && after.height() == before.height(), "Key geometry changed after candidates");
-                tap("展开候选词"); await("中文候选词"); screenshot("expanded");
+                tap("展开候选词"); awaitPrefix("中文候选词 · "); screenshot("expanded");
                 tap("返回"); require(hasKey("ABC"), "Expanded candidates did not return to T9");
             });
             test("03_cross_panel_navigation", () -> {
                 fresh(InputType.TYPE_CLASS_TEXT);
                 click("😊"); require(has("笑脸"), "Emoji did not open");
-                click("返回"); await("键盘布局");
-                click("键盘布局"); clickPrefix("数字与符号，");
+                click("返回键盘"); await("键盘布局");
+                click("键盘布局"); clickPrefix("数字键盘");
                 pause(500); require(has("1") && has("9") && !has("笑脸"), "Emoji state overrode numeric selection");
             });
             test("04_clipboard_opt_in_prompt_and_back", () -> {
@@ -272,7 +367,7 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                 clearField(); choose("中文 9键");
                 for (int i = 0; i < 8; i++) tap("ABC");
                 touch(bounds("退格删除"), 1100, 250);
-                tap("清空尚未上屏的拼音，不删除已输入文字"); await("键盘布局");
+                tap("清空尚未上屏的拼音或笔画，不删除已输入文字"); await("键盘布局");
             });
             test("06_editor_switches", () -> {
                 fresh(InputType.TYPE_CLASS_TEXT); tap("n"); tap("i");
@@ -296,13 +391,14 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                     require(landscape.width() > 0 && landscape.height() > 25, "Landscape keys collapsed");
                     Bitmap display = ui.takeScreenshot();
                     require(display != null, "No landscape screenshot");
-                    int keyArea = bounds("回车").bottom - landscape.top;
+                    // The tablet Enter key can be labelled "下一项" and sits above the bottom row.
+                    int keyArea = bounds("空格").bottom - landscape.top;
                     int displayHeight = display.getHeight(); display.recycle();
                     require(keyArea < displayHeight * 0.65f, "Landscape keyboard obscures host editor: " + keyArea + "/" + displayHeight);
                     screenshot("landscape-" + i);
                     ui.setRotation(UiAutomation.ROTATION_FREEZE_0); pause(1100);
                     reopenEditorIfHidden();
-                    require(has("q"), "Keyboard missing after rotation");
+                    require(hasKey("q"), "Keyboard missing after rotation");
                 }
             });
             test("08_panel_switch_stress", () -> {
@@ -370,7 +466,7 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                 Rect gap = new Rect(key.right + 1, key.centerY(), key.right + 3, key.centerY() + 2);
                 touch(gap, 650, 250);
                 require("222".equals(text()), "Key gap swallowed or misrouted a press: " + text());
-                tap("清空尚未上屏的拼音，不删除已输入文字");
+                tap("清空尚未上屏的拼音或笔画，不删除已输入文字");
             });
             test("13_key_feedback_lifecycle", () -> {
                 fresh(InputType.TYPE_CLASS_TEXT);
@@ -403,12 +499,126 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                 runOnMainSync(() -> tapsReset[0] = clicks[0] == 15
                         && Math.abs(button[0].getScaleX() - 1) < .001f);
                 require(tapsReset[0], "Fast taps left animation or wrong count");
-                runOnMainSync(() -> button[0].setRepeatDelete());
+                runOnMainSync(() -> {
+                    require(button[0].performAccessibilityAction(
+                            android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null),
+                            "Accessibility click was not handled");
+                    require(clicks[0] == 16, "Accessibility click must trigger exactly one key");
+                    button[0].setRepeatDelete();
+                });
                 keyEvent(button[0], MotionEvent.ACTION_DOWN);
-                runOnMainSync(() -> require(clicks[0] == 16, "Delete did not respond on DOWN"));
+                runOnMainSync(() -> require(clicks[0] == 17, "Delete did not respond on DOWN"));
                 runOnMainSync(() -> host.setContentView(new android.widget.TextView(host)));
                 pause(550);
-                runOnMainSync(() -> require(clicks[0] == 16 && !button[0].isPressed() && button[0].getScaleX() == 1f, "Detached key repeated or stayed pressed"));
+                runOnMainSync(() -> require(clicks[0] == 17 && !button[0].isPressed() && button[0].getScaleX() == 1f, "Detached key repeated or stayed pressed"));
+            });
+            test("47_unicode_delete_undo_and_session", () -> {
+                fresh(InputType.TYPE_CLASS_TEXT);
+                runOnMainSync(() -> {
+                    EditText target = new EditText(host);
+                    String family = "👨‍👩‍👧‍👦";
+                    String original = "A" + family + "e\u0301";
+                    target.setText(original);
+                    target.setSelection(target.length());
+                    android.view.inputmethod.InputConnection connection =
+                            new android.view.inputmethod.BaseInputConnection(target, true) {
+                        @Override public android.text.Editable getEditable() { return target.getText(); }
+                        @Override public android.view.inputmethod.ExtractedText getExtractedText(
+                                android.view.inputmethod.ExtractedTextRequest request, int flags) {
+                            android.view.inputmethod.ExtractedText value = new android.view.inputmethod.ExtractedText();
+                            value.text = target.getText().toString();
+                            value.partialStartOffset = -1;
+                            value.selectionStart = target.getSelectionStart();
+                            value.selectionEnd = target.getSelectionEnd();
+                            return value;
+                        }
+                    };
+                    SelectionEditController edits = new SelectionEditController();
+                    long[] session = {7L};
+                    KeyButton.DeleteAction run = edits.beginDeleteRun(() -> session[0], () -> {
+                        edits.onKeyBegin("⌫");
+                        edits.deleteFromEditor(connection, true, false, session[0], () -> {}, () -> {});
+                    });
+                    run.delete(true);
+                    require(("A" + family).contentEquals(target.getText()), "Combining accent split on delete");
+                    run.delete(false);
+                    require("A".contentEquals(target.getText()), "Family emoji split on repeat");
+                    require(edits.applyUndo(connection, 7L, false) && original.contentEquals(target.getText()),
+                            "A held deletion should undo as one edit");
+                    require(edits.applyUndo(connection, 7L, true) && "A".contentEquals(target.getText()),
+                            "Redo changed the wrong range");
+                    session[0]++;
+                    run.delete(false);
+                    require("A".contentEquals(target.getText()) && !edits.applyUndo(connection, session[0], false),
+                            "A stale delete or undo crossed editor sessions");
+                    edits.clearAll();
+                    target.setText(original);
+                    target.setSelection(original.length());
+                    edits.moveCaretBy(connection, -2, true, original.length(), original.length());
+                    require(target.getSelectionStart() == 1, "Cursor entered a grapheme cluster");
+                });
+            });
+            test("45_panel_gesture_lifecycle", () -> {
+                fresh(InputType.TYPE_CLASS_TEXT);
+                java.util.List<String> keys = new java.util.concurrent.CopyOnWriteArrayList<>();
+                android.view.View[] button = new android.view.View[1];
+                PanelGestures[] gestures = new PanelGestures[1];
+                runOnMainSync(() -> {
+                    // Exercise real View callbacks without starting a microphone or editing the host.
+                    class TestService extends OfflineImeService {
+                        TestService() { attachBaseContext(host); }
+                        @Override public void onKey(String key) { keys.add(key); }
+                    }
+                    TestService service = new TestService();
+                    gestures[0] = new PanelGestures(service);
+                    button[0] = new android.view.View(service);
+                    button[0].setOnClickListener(v -> keys.add("click"));
+                    gestures[0].bindVoice(button[0]);
+                    host.setContentView(button[0]);
+                });
+                pause(250);
+                keyEvent(button[0], MotionEvent.ACTION_DOWN);
+                keyEvent(button[0], MotionEvent.ACTION_UP);
+                keyEvent(button[0], MotionEvent.ACTION_DOWN);
+                pause(450);
+                float slide = -60 * host.getResources().getDisplayMetrics().density;
+                keyEvent(button[0], MotionEvent.ACTION_MOVE, slide);
+                keyEvent(button[0], MotionEvent.ACTION_MOVE);
+                keyEvent(button[0], MotionEvent.ACTION_CANCEL);
+                require(keys.equals(java.util.Arrays.asList("click", "语音按住开始", "语音按住取消提示",
+                        "语音按住恢复提示", "语音取消")), "Unexpected hold events: " + keys);
+                keys.clear();
+                keyEvent(button[0], MotionEvent.ACTION_DOWN);
+                runOnMainSync(() -> gestures[0].cancel());
+                pause(420);
+                require(keys.isEmpty(), "Voice activated after editor change");
+                runOnMainSync(() -> gestures[0].bindDelete(button[0]));
+                keyEvent(button[0], MotionEvent.ACTION_DOWN);
+                pause(android.view.ViewConfiguration.getLongPressTimeout() + 300L);
+                keyEvent(button[0], MotionEvent.ACTION_UP);
+                int count = keys.size();
+                require(count >= 2 && !keys.contains("click"), "Delete did not repeat correctly: " + keys);
+                pause(180);
+                require(keys.size() == count, "Delete continued after release");
+                keyEvent(button[0], MotionEvent.ACTION_DOWN);
+                runOnMainSync(() -> host.setContentView(new android.view.View(host)));
+                pause(android.view.ViewConfiguration.getLongPressTimeout() + 150L);
+                require(keys.size() == count, "Detached panel still receives delete");
+            });
+            test("46_floating_drag_and_dock", () -> {
+                preferences.edit().putString("tablet_preset_portrait", "floating")
+                        .putInt("floating_height_portrait", 250).putInt("floating_y_portrait", 100).commit();
+                fresh(InputType.TYPE_CLASS_TEXT);
+                String handle = "拖动移动浮动键盘，拖到底部自动停靠";
+                Rect pill = bounds(handle);
+                drag(pill, 0, 36 * density(), 450);
+                int saved = preferences.getInt("floating_y_portrait", -1);
+                require(Math.abs(saved - 64) <= 3, "Single 36dp drag from 100dp saved " + saved);
+                drag(bounds(handle), 0, 65 * density(), 500);
+                require("center".equals(preferences.getString("tablet_preset_portrait", "")),
+                        "Downward drag to bottom did not dock");
+                require(!has(handle), "Floating handle remained after docking");
+                awaitKey("q");
             });
             test("14_overlapping_fingers", () -> {
                 fresh(InputType.TYPE_CLASS_TEXT);
@@ -426,7 +636,7 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
             });
             test("15_offline_handwriting_candidate", () -> {
                 fresh(InputType.TYPE_CLASS_TEXT);
-                click("键盘布局"); click("手写输入");
+                click("键盘布局"); click("手写");
                 Rect area = bounds("手写输入区域");
                 drawStroke(area, 0.15f, 0.50f, 0.85f, 0.50f);
                 drawStroke(area, 0.50f, 0.15f, 0.50f, 0.85f);
@@ -514,11 +724,14 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
             test("21_qwerty_ambiguous_pinyin_candidates", () -> {
                 fresh(InputType.TYPE_CLASS_TEXT);
                 for (char key : "xian".toCharArray()) tap(String.valueOf(key));
-                await("西安");
+                awaitSelectableCandidates();
                 AccessibilityNodeInfo first = waitNode("首选候选词 ", true);
                 CharSequence firstText = first.getText();
                 require(firstText == null || !firstText.toString().matches(".*[a-zA-Z].*"),
                         "Candidate words should be plain Chinese text: " + firstText);
+                // The xi + an reading can rank beyond the visible strip. Keep the raw xian input.
+                if (!has("西安")) click("展开候选词");
+                await("西安");
                 click("西安");
                 require("西安".equals(fieldText()), "Ambiguous xian candidate did not commit 西安: " + fieldText());
             });
@@ -574,6 +787,142 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                             sample.getString("input") + " lost its target after the full result");
                     require(sample.getString("expected").equals(sample.optString("committedText")),
                             sample.getString("input") + " selected the wrong text: " + sample.optString("committedText"));
+                }
+            });
+            test("44_ranked_candidate_commit", () -> {
+                preferences.edit().putString("default_layout", "qwerty")
+                        .putBoolean("full_pinyin", true).putBoolean("sentence_prediction", true)
+                        .putBoolean("basic_context", true).putBoolean("learn_words", false).commit();
+                for (String[] sample : new String[][] {
+                        {"shi", "是"}, {"xiawuyaokaihui", "下午要开会"},
+                        {"zhunishengrikuaile", "祝你生日快乐"}}) {
+                    fresh(InputType.TYPE_CLASS_TEXT);
+                    long start = typeRapid(sample[0]);
+                    CandidateObservation result = observeCandidate(sample[0], sample[1], start, 10000);
+                    require(result.stableMs >= 0 && !result.snapshot.selectable.isEmpty()
+                            && sample[1].equals(result.snapshot.selectable.get(0)),
+                            sample[0] + " unexpected first choice: " + result.snapshot.selectable);
+                    click(sample[1]);
+                    require(sample[1].equals(fieldText()), "Incorrect commit for " + sample[0]);
+                }
+            });
+            test("53_full_pinyin_single_modes", () -> {
+                String preference = DictionaryOptions.PREF_SINGLE_MODE;
+                preferences.edit().remove(preference).putString("pinyin_scheme", "full")
+                        .putString("default_layout", "qwerty").putBoolean("learn_words", false).commit();
+                if (host != null) runOnMainSync(() -> host.finish());
+                host = startActivitySync(new Intent().setClassName(getTargetContext(),
+                        "com.example.offlineime.SettingsActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                clickAppPrefix("输入体验"); awaitApp("中文输出");
+                String label = "全拼单字匹配模式";
+                for (int i = 0; i < 4 && !appHasPrefix(label); i++) {
+                    scrollContent(ui.getRootInActiveWindow());
+                    pause(300);
+                }
+                awaitApp(label + "，当前精确匹配");
+                String[] names = {"智能补全", "自由补全", "精确匹配"};
+                String[] codes = {"smart", "free", "exact"};
+                for (int i = 0; i < names.length; i++) {
+                    clickAppPrefix(label);
+                    clickApp(names[i]);
+                    awaitApp(label + "，当前" + names[i]);
+                    require(codes[i].equals(preferences.getString(preference, null)), "Mode did not persist");
+                }
+                fresh(InputType.TYPE_CLASS_TEXT);
+                typeRapid("ni"); awaitSelectableWord("你");
+                for (String other : new String[]{"年", "牛", "鸟", "娘", "您"}) {
+                    require(!candidateSnapshot().selectable.contains(other), "ni suggested " + other);
+                }
+                screenshot("ni-exact");
+                typeRapid("a"); awaitSelectableWord("年");
+                click("年"); require("年".equals(fieldText()), "nia did not commit 年");
+            });
+            test("48_xiaohe_candidate_commit", () -> {
+                preferences.edit().putString("default_layout", "qwerty").putString("pinyin_scheme", "xiaohe")
+                        .putBoolean("learn_words", false).commit();
+                fresh(InputType.TYPE_CLASS_TEXT);
+                // Xiaohe key descriptions include the displayed initial or final.
+                for (String key : new String[]{"iao n", "ch/i i", "ang h", "ao c"}) touch(bounds(key), 25, 0);
+                awaitSelectableWord("你好");
+                click("你好");
+                require("你好".equals(fieldText()), "Xiaohe did not commit the full pair sequence: " + fieldText());
+            });
+            test("50_encrypted_snapshot_and_word_backup", () -> {
+                Context context = getTargetContext();
+                // Never read or rewrite a real personal store for this test.
+                String name = "snapshot_test_" + java.util.UUID.randomUUID().toString().replace("-", "");
+                String alias = "offline_ime_" + name;
+                byte[] sample = new byte[65536];
+                new java.util.Random(42).nextBytes(sample);
+                try {
+                    require(SecureLocalStore.writeSnapshot(context, name, alias, sample), "Base save failed");
+                    sample[512] ^= 1;
+                    sample[sample.length - 1] ^= 2;
+                    require(SecureLocalStore.writeSnapshot(context, name, alias, sample), "Delta save failed");
+                    require(java.util.Arrays.equals(sample, SecureLocalStore.readBytesResult(context, name, alias).value),
+                            "Changed blocks did not round trip");
+                    byte[] shorter = java.util.Arrays.copyOf(sample, 40001);
+                    require(SecureLocalStore.writeSnapshot(context, name, alias, shorter), "Resize failed");
+                    require(java.util.Arrays.equals(shorter, SecureLocalStore.readBytesResult(context, name, alias).value),
+                            "Shortened snapshot did not round trip");
+                    SecureLocalStore.markUnreadable(name);
+                    require(!SecureLocalStore.writeSnapshot(context, name, alias, sample), "Overwrote unreadable data");
+                    require(java.util.Arrays.equals(shorter, SecureLocalStore.readBytesResult(context, name, alias).value),
+                            "Rejected write modified the snapshot");
+                } finally {
+                    require(SecureLocalStore.clear(context, name, alias), "Failed to clear test data");
+                }
+
+                CustomWordStore.Word word = CustomWordStore.validate("你好", "ni hao,ni'hao", "NH，64426", "测试", true, 42L);
+                String json = new JSONObject().put("version", 1).put("words", new JSONArray().put(word.json())).toString();
+                char[] password = "migration-sample".toCharArray();
+                try {
+                    String backup = WordBackup.encrypt(json, password);
+                    require(WordBackup.encrypted(backup), "Missing encrypted backup format");
+                    String restored = WordBackup.decrypt(backup, password);
+                    require(json.equals(restored), "Backup contents changed");
+                    CustomWordStore.Word imported = CustomWordStore.previewImport(restored).get(0);
+                    require(imported.pinned && imported.createdAt == 42L && imported.readings.size() == 1
+                            && imported.aliases.equals(java.util.Arrays.asList("nh", "64426")),
+                            "Import lost word metadata");
+                    password[0] ^= 1;
+                    boolean rejected = false;
+                    try { WordBackup.decrypt(backup, password); }
+                    catch (Exception expected) { rejected = expected instanceof java.security.GeneralSecurityException; }
+                    require(rejected, "Wrong backup password was accepted");
+                } finally {
+                    java.util.Arrays.fill(password, '\0');
+                }
+            });
+            test("49_encrypted_word_manager", () -> {
+                Context context = getTargetContext();
+                preferences.edit().putBoolean("learn_words", false).commit();
+                CustomWordStore.IO.submit(() -> { }).get(30, TimeUnit.SECONDS);
+                byte[] originalWords = learnedBytes(context);
+                try {
+                    String records = "W\t行\txing\t8\t100\t1\nW\t行\thang\t3\t90\t0\nW\t好\thao\t1\t80\t4\n";
+                    require(SecureLocalStore.write(context, "user_words", "offline_ime_words", records), "Seed failed");
+                    long revision = preferences.getLong("user_words_revision", 0);
+                    require(PinyinDictionary.renameManagedWord(context, "行", "型"), "Rename failed");
+                    java.util.List<String[]> rows = PinyinDictionary.managedWords(context);
+                    require(rows.size() == 2 && "型".equals(rows.get(0)[0]) && "hang".equals(rows.get(0)[1])
+                            && "学习".equals(rows.get(0)[2]) && "型".equals(rows.get(1)[0])
+                            && "xing".equals(rows.get(1)[1]) && "固定".equals(rows.get(1)[2]), "Lost readings or flags");
+                    require(preferences.getLong("user_words_revision", 0) > revision, "Rename did not invalidate cache");
+                    require(PinyinDictionary.deleteManagedWord(context, "型"), "Delete failed");
+                    String[] remaining = NativeEngine.wordStoreRows(learnedBytes(context));
+                    require(remaining.length == 1 && "W\t好\thao\t1\t80\t4".equals(remaining[0]), "Lost pending word");
+                    String broken = records + "W\ttruncated";
+                    require(SecureLocalStore.write(context, "user_words", "offline_ime_words", broken), "Seed failed");
+                    revision = preferences.getLong("user_words_revision", 0);
+                    require(!PinyinDictionary.deleteManagedWord(context, "行"), "Edited a damaged word store");
+                    require(preferences.getLong("user_words_revision", 0) == revision &&
+                            java.util.Arrays.equals(learnedBytes(context), broken.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                            "Failed edit changed the store or revision");
+                } finally {
+                    require(SecureLocalStore.writeBytes(context, "user_words", "offline_ime_words", originalWords),
+                            "Could not restore learning data");
+                    preferences.edit().putLong("user_words_revision", System.currentTimeMillis()).commit();
                 }
             });
             test("37_pinyin_candidate_sequence", () -> {
@@ -644,7 +993,7 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
             });
             test("40_selection_learns_immediately", () -> {
                 Context context = getTargetContext();
-                String originalWords = SecureLocalStore.read(context, "user_words", "offline_ime_words");
+                byte[] originalWords = learnedBytes(context);
                 try {
                     require(SecureLocalStore.write(context, "user_words", "offline_ime_words", ""), "Could not isolate learning data");
                     preferences.edit().putLong("user_words_revision", System.currentTimeMillis())
@@ -663,14 +1012,15 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                 } finally {
                     preferences.edit().putBoolean("learn_words", false).commit();
                     CustomWordStore.IO.submit(() -> { }).get(30, TimeUnit.SECONDS);
-                    SecureLocalStore.write(context, "user_words", "offline_ime_words", originalWords);
+                    require(SecureLocalStore.writeBytes(context, "user_words", "offline_ime_words", originalWords),
+                            "Could not restore learning data");
                     preferences.edit().putLong("user_words_revision", System.currentTimeMillis()).commit();
                 }
             });
             test("42_assembled_word_learns_immediately", () -> {
                 Context context = getTargetContext();
                 CustomWordStore.IO.submit(() -> { }).get(30, TimeUnit.SECONDS);
-                String originalWords = SecureLocalStore.read(context, "user_words", "offline_ime_words");
+                byte[] originalWords = learnedBytes(context);
                 try {
                     require(SecureLocalStore.write(context, "user_words", "offline_ime_words", ""), "Could not isolate learning data");
                     preferences.edit().putLong("user_words_revision", System.currentTimeMillis())
@@ -678,6 +1028,7 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                             .putBoolean("privacy_mode", false).putBoolean("full_pinyin", true)
                             .putBoolean("short_pinyin", true).putBoolean("next_word_prediction", false).commit();
                     fresh(InputType.TYPE_CLASS_TEXT);
+                    long startedSeconds = System.currentTimeMillis() / 1000;
                     typeRapid("nihaopengyou"); awaitSelectableCandidates(); click("展开候选词");
                     for (int scroll = 0; scroll < 8 && !has("你好"); scroll++) {
                         for (AccessibilityWindowInfo window : ui.getWindows())
@@ -691,44 +1042,50 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                     require(!repeated.snapshot.selectable.isEmpty()
                                     && "你好朋友".equals(repeated.snapshot.selectable.get(0)),
                             "Newly assembled word was not immediately promoted: " + repeated.snapshot.selectable);
-                    CustomWordStore.IO.submit(() -> { }).get(30, TimeUnit.SECONDS);
-                    String persisted = SecureLocalStore.read(context, "user_words", "offline_ime_words");
+                    // Hiding the IME flushes its delayed learning snapshot. Check the same
+                    // six-column records as the word manager, including the pending flag.
+                    hideAndDrainLearning();
+                    String[] records = NativeEngine.wordStoreRows(learnedBytes(context));
+                    require(records != null, "Could not decode the learned word snapshot");
                     boolean recorded = false;
-                    for (String line : persisted.split("\\n")) {
+                    for (String line : records) {
                         String[] fields = line.split("\\t", -1);
-                        if (fields.length >= 10 && "@word".equals(fields[0]) && "你好朋友".equals(fields[1])
-                                && "true".equals(fields[9])) recorded = true;
+                        if (fields.length == 6 && "W".equals(fields[0]) && "你好朋友".equals(fields[1])
+                                && Integer.parseInt(fields[3]) > 0 && Long.parseLong(fields[4]) >= startedSeconds
+                                && (Integer.parseInt(fields[5]) & 6) == 0) recorded = true;
                     }
                     require(recorded, "Assembled word was not persisted as recent learning");
                 } finally {
                     preferences.edit().putBoolean("learn_words", false).commit();
                     CustomWordStore.IO.submit(() -> { }).get(30, TimeUnit.SECONDS);
-                    SecureLocalStore.write(context, "user_words", "offline_ime_words", originalWords);
+                    require(SecureLocalStore.writeBytes(context, "user_words", "offline_ime_words", originalWords),
+                            "Could not restore learning data");
                     preferences.edit().putLong("user_words_revision", System.currentTimeMillis()).commit();
                 }
             });
             test("43_learning_respects_privacy_settings", () -> {
                 Context context = getTargetContext();
                 CustomWordStore.IO.submit(() -> { }).get(30, TimeUnit.SECONDS);
-                String originalWords = SecureLocalStore.read(context, "user_words", "offline_ime_words");
+                byte[] originalWords = learnedBytes(context);
                 try {
                     require(SecureLocalStore.write(context, "user_words", "offline_ime_words", ""), "Could not isolate learning data");
                     preferences.edit().putLong("user_words_revision", System.currentTimeMillis())
                             .putBoolean("privacy_mode", true).putBoolean("learn_words", true)
                             .putBoolean("full_pinyin", true).putBoolean("short_pinyin", true).commit();
                     fresh(InputType.TYPE_CLASS_TEXT); typeRapid("sb"); awaitSelectableWord("上班"); click("上班");
-                    CustomWordStore.IO.submit(() -> { }).get(30, TimeUnit.SECONDS);
-                    require(SecureLocalStore.read(context, "user_words", "offline_ime_words").isEmpty(),
+                    hideAndDrainLearning();
+                    require(learnedBytes(context).length == 0,
                             "Privacy mode stored a chosen word");
                     preferences.edit().putBoolean("privacy_mode", false).putBoolean("learn_words", false).commit();
                     fresh(InputType.TYPE_CLASS_TEXT); typeRapid("sb"); awaitSelectableWord("上班"); click("上班");
-                    CustomWordStore.IO.submit(() -> { }).get(30, TimeUnit.SECONDS);
-                    require(SecureLocalStore.read(context, "user_words", "offline_ime_words").isEmpty(),
+                    hideAndDrainLearning();
+                    require(learnedBytes(context).length == 0,
                             "Disabled learning stored a chosen word");
                 } finally {
                     preferences.edit().putBoolean("learn_words", false).commit();
                     CustomWordStore.IO.submit(() -> { }).get(30, TimeUnit.SECONDS);
-                    SecureLocalStore.write(context, "user_words", "offline_ime_words", originalWords);
+                    require(SecureLocalStore.writeBytes(context, "user_words", "offline_ime_words", originalWords),
+                            "Could not restore learning data");
                     preferences.edit().putLong("user_words_revision", System.currentTimeMillis()).commit();
                 }
             });
@@ -805,14 +1162,23 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                     store.clear(); store.add("批量甲"); store.add("批量乙"); store.add("批量丙");
                     fresh(InputType.TYPE_CLASS_TEXT); click("剪贴板"); await("多选"); click("多选");
                     tap("批量乙"); tap("批量丙"); await("删除(2)"); click("删除(2)");
-                    java.util.List<ClipboardHistoryStore.Entry> after = store.listEntries();
+                    // The IME writes through a separate store on the personal-data executor.
+                    java.util.List<ClipboardHistoryStore.Entry> after = PersonalDataIO.EXECUTOR.submit(() -> {
+                        store.releaseMemory();
+                        return store.listEntries();
+                    }).get(5, java.util.concurrent.TimeUnit.SECONDS);
                     require(after.stream().anyMatch(entry -> "批量甲".equals(entry.text))
                                     && after.stream().noneMatch(entry -> "批量乙".equals(entry.text)
                                     || "批量丙".equals(entry.text)),
                             "Clipboard batch deletion removed the wrong entries");
                     screenshot("clipboard-batch-delete");
                 } finally {
-                    store.clear(); store.restore(original);
+                    try {
+                        store.releaseMemory();
+                        store.clear(); store.restore(original);
+                    } finally {
+                        store.close();
+                    }
                 }
             });
             test("32_space_trackpad_and_selection", () -> {
@@ -844,35 +1210,40 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                     field.setSingleLine(false); field.setMaxLines(3);
                     field.setText("abc\ndef\nghi"); field.setSelection(5);
                 });
-                pause(200); click("工具"); await("全选");
-                Rect left = bounds("←"), right = bounds("→"), up = bounds("↑"), down = bounds("↓");
+                pause(200); click("文本编辑"); await("全选");
+                Rect left = bounds("光标左移，长按连续移动"), right = bounds("光标右移，长按连续移动"), up = bounds("光标上移"), down = bounds("光标下移");
                 require(up.centerX() > left.centerX() && up.centerX() < right.centerX()
                                 && Math.abs(up.centerX() - down.centerX()) <= 2
                                 && up.bottom <= left.top && down.top >= left.bottom
                                 && Math.abs(left.centerY() - right.centerY()) <= 2,
                         "Direction controls do not form a cross");
                 AccessibilityNodeInfo actionArea = waitNode("文本编辑操作区", false);
-                for (String action : new String[]{"全选", "复制", "剪切", "粘贴", "删除", "⌫词",
-                        "行首", "行尾", "选择", "撤销", "重做", "剪贴板", "返回"}) {
+                for (String action : new String[]{"全选", "复制", "剪切", "粘贴", "退格",
+                        "开启选择模式", "撤销", "重做", "更多"}) {
                     AccessibilityNodeInfo control = walk(actionArea, action, false);
                     require(control != null, "Missing editing action: " + action);
                     Rect actionBounds = new Rect(); control.getBoundsInScreen(actionBounds);
                     require(actionBounds.left > right.right, "Editing action is not to the right: " + action);
                 }
                 screenshot("editor-direction-pad");
-                tap("←"); require(selectionStart() == 4, "Left arrow did not move one character");
-                tap("→"); require(selectionStart() == 5, "Right arrow did not move one character");
-                tap("↑"); require(selectionStart() < 4, "Up arrow did not move to previous line");
-                tap("↓"); require(selectionStart() >= 4 && selectionStart() < 8, "Down arrow did not move to next line");
+                tap("光标左移，长按连续移动"); require(selectionStart() == 4, "Left arrow did not move one character");
+                tap("光标右移，长按连续移动"); require(selectionStart() == 5, "Right arrow did not move one character");
+                tap("光标上移"); require(selectionStart() < 4, "Up arrow did not move to previous line");
+                tap("光标下移"); require(selectionStart() >= 4 && selectionStart() < 8, "Down arrow did not move to next line");
                 tap("全选");
                 require(selectionStart() == 0 && selectionEnd() == fieldText().length(), "Select all lost its selection");
-                tap("复制"); tap("删除"); require(fieldText().isEmpty(), "Delete did not remove the selected text");
+                tap("复制"); tap("退格"); require(fieldText().isEmpty(), "Delete did not remove the selected text");
                 tap("粘贴"); require("abc\ndef\nghi".equals(fieldText()), "Paste did not restore copied text");
                 tap("全选"); tap("剪切"); require(fieldText().isEmpty(), "Cut did not remove selected text");
-                tap("粘贴"); tap("全选"); tap("⌫词");
+                tap("粘贴"); tap("全选"); tap("更多");
+                editorMenuItem("行首，移动到开头");
+                editorMenuItem("行尾，移动到结尾");
+                editorMenuItem("剪贴板");
+                editorMenuItem("返回键盘");
+                clickNode(editorMenuItem("删词，删除光标前的一个词"));
                 require(fieldText().isEmpty(), "Word deletion did not remove selected text");
                 screenshot("editor-selection-delete");
-                tap("返回"); awaitKey("q");
+                tap("更多"); clickNode(editorMenuItem("返回键盘")); awaitKey("q");
             });
             test("33_emoji_toolbar_and_candidate_sizing", () -> {
                 preferences.edit().putString("candidate_font_size", "15")
@@ -880,10 +1251,10 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                         .putString("expanded_candidate_density", "compact").commit();
                 fresh(InputType.TYPE_CLASS_TEXT);
                 Rect toolbar = bounds("😊"); click("😊"); await("最近");
-                Rect emojiNavigation = bounds("最近");
+                Rect emojiNavigation = bounds("搜索表情");
                 require(Math.abs(toolbar.top - emojiNavigation.top) <= Math.round(8 * density()),
                         "Emoji navigation did not occupy the toolbar row");
-                click("返回"); await("q"); for (char key : "ni".toCharArray()) tap(String.valueOf(key));
+                click("返回键盘"); awaitKey("q"); for (char key : "ni".toCharArray()) tap(String.valueOf(key));
                 Rect compact = boundsPrefix("首选候选词 ");
                 preferences.edit().putString("candidate_font_size", "21")
                         .putString("candidate_bar_height", "52")
@@ -909,7 +1280,12 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                 awaitApp("繁体中文"); clickApp("繁体中文");
                 ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); pause(250);
                 require(appHasPrefix("输入体验"), "Settings secondary page did not return to the main page");
-                clickAppPrefix("剪贴板"); awaitApp("普通历史数量");
+                clickAppPrefix("剪贴板");
+                for (int i = 0; i < 3 && !appHasPrefix("普通历史数量"); i++) {
+                    scrollContent(ui.getRootInActiveWindow());
+                    pause(300);
+                }
+                awaitApp("普通历史数量");
                 ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); pause(250);
                 require(appHasPrefix("剪贴板"), "Settings clipboard page crashed or failed to return");
                 screenshot("settings-secondary-pages");
@@ -952,10 +1328,13 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                 properties, coords, 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
         ui.injectInputEvent(event, true); event.recycle();
     }
-    private void keyEvent(KeyButton button, int action) {
+    private void keyEvent(android.view.View button, int action) {
+        keyEvent(button, action, 0f);
+    }
+    private void keyEvent(android.view.View button, int action, float deltaY) {
         runOnMainSync(() -> {
             long now = SystemClock.uptimeMillis();
-            MotionEvent event = MotionEvent.obtain(now, now, action, button.getWidth() / 2f, button.getHeight() / 2f, 0);
+            MotionEvent event = MotionEvent.obtain(now, now, action, button.getWidth() / 2f, button.getHeight() / 2f + deltaY, 0);
             button.dispatchTouchEvent(event); event.recycle();
         });
     }
@@ -1009,10 +1388,13 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
         screenshot("space-hold-" + layout);
     }
     private boolean scrollContent(AccessibilityNodeInfo node) {
+        return scrollContent(node, "android.widget.ScrollView");
+    }
+    private boolean scrollContent(AccessibilityNodeInfo node, String className) {
         if (node == null) return false;
-        if ("android.widget.ScrollView".contentEquals(node.getClassName()))
+        if (className.contentEquals(node.getClassName()))
             return node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
-        for (int i = 0; i < node.getChildCount(); i++) if (scrollContent(node.getChild(i))) return true;
+        for (int i = 0; i < node.getChildCount(); i++) if (scrollContent(node.getChild(i), className)) return true;
         return false;
     }
     private interface Checked { void run() throws Exception; }
@@ -1050,12 +1432,12 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
         Bundle progress = new Bundle(); progress.putString("stream", item.toString() + "\n"); sendStatus(0, progress);
     }
     private String testGroup(String name) {
-        if (name.startsWith("26_") || name.startsWith("25_") || name.startsWith("27_") || name.startsWith("37_")
+        if (name.startsWith("44_") || name.startsWith("26_") || name.startsWith("25_") || name.startsWith("27_") || name.startsWith("37_")
                 || name.startsWith("19_") || name.startsWith("21_") || name.startsWith("22_")) return "input";
         if (name.startsWith("05_") || name.startsWith("07_") || name.startsWith("08_")
                 || name.startsWith("09_") || name.startsWith("11_") || name.startsWith("13_")
                 || name.startsWith("14_") || name.startsWith("28_")) return "stability";
-        if (name.startsWith("00_") || name.startsWith("03_") || name.startsWith("04_")
+        if (name.startsWith("51_") || name.startsWith("52_") || name.startsWith("00_") || name.startsWith("03_") || name.startsWith("04_")
                 || name.startsWith("15_") || name.startsWith("18_") || name.startsWith("20_")
                 || name.startsWith("23_") || name.startsWith("24_")) return "panels";
         if (name.startsWith("35_")) return "performance";
@@ -1094,6 +1476,8 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
         String readyKey = inputClass == InputType.TYPE_CLASS_PHONE
                 || inputClass == InputType.TYPE_CLASS_NUMBER
                 || inputClass == InputType.TYPE_CLASS_DATETIME ? "1" : "q";
+        if ("q".equals(readyKey) && "xiaohe".equals(preferences.getString("pinyin_scheme", "full")))
+            readyKey = "iu q";
         pause(850);
         try {
             waitKey(readyKey);
@@ -1124,7 +1508,7 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                     .showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
         });
         pause(1200);
-        await("q");
+        awaitKey("q");
     }
     private String webText() throws Exception {
         AtomicReference<String> result = new AtomicReference<>("");
@@ -1166,7 +1550,7 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
     private void reopenEditorIfHidden() {
         long until = SystemClock.uptimeMillis() + 4500;
         do {
-            if (has("q")) return;
+            if (hasKey("q")) return;
             // On this API 37 emulator, activity recreation can temporarily hide
             // the editor before the input view is restored. Retry across frames.
             for (AccessibilityWindowInfo window : ui.getWindows()) {
@@ -1175,7 +1559,7 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                 if (node != null) {
                     Rect r = new Rect(); node.getBoundsInScreen(r); touch(r, 25, 550);
                     rotationReactivations++;
-                    if (has("q")) return;
+                    if (hasKey("q")) return;
                 }
             }
             pause(180);
@@ -1193,7 +1577,7 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
             ((InputMethodManager) host.getSystemService(Context.INPUT_METHOD_SERVICE))
                     .showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
         });
-        pause(850); await("q"); rotationReactivations++;
+        pause(850); awaitKey("q"); rotationReactivations++;
     }
     private Map<Character, Rect> letterBounds(String letters) { Map<Character, Rect> map = new LinkedHashMap<>(); for (char c : letters.toCharArray()) map.put(c, bounds(String.valueOf(c))); return map; }
     private static final class CandidateSnapshot {
@@ -1288,21 +1672,24 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
         } while (SystemClock.uptimeMillis() < until);
         throw new AssertionError("Missing selectable candidate: " + word);
     }
-    private long ageLearnedWord(Context context, String word, long lastUsed, long previousRevision) {
-        String stored = SecureLocalStore.read(context, "user_words", "offline_ime_words");
-        StringBuilder updated = new StringBuilder(); int changed = 0;
-        for (String line : stored.split("\\n")) {
-            if (line.isEmpty()) continue;
-            String[] fields = line.split("\\t", -1);
-            if (fields.length >= 10 && word.equals(fields[1])) { fields[4] = Long.toString(lastUsed); changed++; }
-            updated.append(String.join("\t", fields)).append('\n');
-        }
-        require(changed >= 2, "New-word records were not persisted");
-        require(SecureLocalStore.write(context, "user_words", "offline_ime_words", updated.toString()), "Could not age learned word");
-        long revision = Math.max(System.currentTimeMillis(), previousRevision + 1);
-        preferences.edit().putLong("user_words_revision", revision).commit();
-        return revision;
+    // Rust can persist arbitrary bytes. A UTF-8 round trip would corrupt the saved fixture.
+    private byte[] learnedBytes(Context context) {
+        SecureLocalStore.BytesReadResult read = SecureLocalStore.readBytesResult(
+                context, "user_words", "offline_ime_words");
+        require(read.succeeded(), "Could not read learning data");
+        return read.value;
     }
+
+    private void hideAndDrainLearning() throws Exception {
+        runOnMainSync(() -> ((InputMethodManager) host.getSystemService(Context.INPUT_METHOD_SERVICE))
+                .hideSoftInputFromWindow(field.getWindowToken(), 0));
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        while (hasKey("q") && SystemClock.uptimeMillis() < deadline) pause(50);
+        require(!hasKey("q"), "IME did not hide before the learning snapshot check");
+        waitForIdleSync();
+        CustomWordStore.IO.submit(() -> { }).get(30, TimeUnit.SECONDS);
+    }
+
     private void collectCandidateWords(AccessibilityNodeInfo node, CandidateSnapshot snapshot) {
         if (node == null) return;
         CharSequence description = node.getContentDescription();
@@ -1360,6 +1747,8 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
     private AccessibilityNodeInfo walkDescription(AccessibilityNodeInfo node, String label, boolean prefix) {
         if (node == null) return null;
         String description = node.getContentDescription() == null ? "" : node.getContentDescription().toString();
+        // The stacked key description changes from a space to a line break after a case refresh.
+        if (label.indexOf(' ') >= 0) description = description.replace('\n', ' ');
         if (node.isVisibleToUser() && (prefix ? description.startsWith(label) : description.equals(label))) return node;
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo found = walkDescription(node.getChild(i), label, prefix);
@@ -1443,6 +1832,21 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
         if (!node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             Rect target = new Rect(); node.getBoundsInScreen(target); touch(target, 25, 250);
         } else { actions++; pause(250); }
+    }
+    private AccessibilityNodeInfo editorMenuItem(String description) {
+        // PopupWindow can be a separate application sub-window on Android.
+        long until = SystemClock.uptimeMillis() + 5000;
+        do {
+            for (AccessibilityWindowInfo window : ui.getWindows()) {
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null || !"com.example.offlineime".contentEquals(root.getPackageName())
+                        || walk(root, "更多文本操作", false) == null) continue;
+                AccessibilityNodeInfo item = walkDescription(root, description, false);
+                if (item != null && item.isClickable()) return item;
+            }
+            pause(80);
+        } while (SystemClock.uptimeMillis() < until);
+        throw new AssertionError("Missing editor menu action: " + description);
     }
     private void clickPrefix(String label) { clickNode(waitNode(label, true)); }
     private void longClickPrefix(String label) {

@@ -1,5 +1,5 @@
-//! Personal data held in memory. Persistence is text so the Android side can
-//! keep encrypting it with the platform keystore.
+//! Personal data held in memory. Android encrypts binary snapshots and legacy
+//! text records using the platform keystore.
 //!
 //! Learned words:  `W\t<word>\t<reading>\t<count>\t<last seconds>\t<flags>`
 //!   flags: bit0 pinned, bit1 English, bit2 pending short-word confirmation.
@@ -7,6 +7,7 @@
 //!                 `T\t<prev2>\t<prev>\t<word>\t<count>\t<last>`.
 //! Context snapshots start with a header identifying the seconds-based format.
 
+use crate::protocol::{WORD_ENGLISH, WORD_PENDING, WORD_PINNED};
 use crate::dict::SeqIndex;
 use crate::fxhash::{FxHashMap, FxHashSet};
 use crate::syllable::{split_reading, Syllables};
@@ -144,7 +145,7 @@ fn read_words_binary(raw: &[u8], mut row: impl FnMut(&str, &str, u32, u64, u8)) 
         let count = read_u32(raw, &mut cursor)?;
         let last = read_u64(raw, &mut cursor)?;
         let flags = read_u8(raw, &mut cursor)?;
-        row(word, reading, count, last, flags & 5);
+        row(word, reading, count, last, flags & (WORD_PINNED | WORD_PENDING));
     }
     let english_count = read_u32(raw, &mut cursor)?;
     for _ in 0..english_count {
@@ -152,7 +153,7 @@ fn read_words_binary(raw: &[u8], mut row: impl FnMut(&str, &str, u32, u64, u8)) 
         let word = read_str_u16(raw, &mut cursor)?;
         let count = read_u32(raw, &mut cursor)?;
         let last = read_u64(raw, &mut cursor)?;
-        row(word, code, count, last, 2);
+        row(word, code, count, last, WORD_ENGLISH);
     }
     (cursor == raw.len()).then_some(())
 }
@@ -182,14 +183,53 @@ pub(crate) fn word_store_rows(raw: &[u8]) -> Option<Vec<String>> {
     Some(rows)
 }
 
-/// Serialises tab-joined `W` rows back to the plain-text store format.
-pub(crate) fn word_store_text(rows: &[String]) -> String {
-    let mut text = String::with_capacity(rows.iter().map(String::len).sum::<usize>() + rows.len());
-    for row in rows {
-        text.push_str(row);
-        text.push('\n');
+/// Edit all readings of the same word. Never rewrite a partially understood store.
+pub(crate) fn edit_word_store(raw: &[u8], word: &str, replacement: Option<&str>) -> Option<String> {
+    let text = decode_words_to_text(raw)?;
+    let replacement = replacement.map(clean);
+    if word.is_empty() || replacement.as_ref().is_some_and(|s| s.trim().is_empty()) {
+        return None;
     }
-    text
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        let mut fields = line.split('\t');
+        if fields.next()? != "W" { return None; }
+        let name = fields.next()?;
+        let reading = fields.next()?;
+        let count = fields.next()?;
+        let last = fields.next()?;
+        let flags = fields.next()?;
+        if fields.next().is_some() || name.is_empty() || reading.is_empty() {
+            return None;
+        }
+        count.parse::<u32>().ok()?;
+        last.parse::<u64>().ok()?;
+        flags.parse::<u32>().ok()?;
+        if name != word {
+            out.push_str(line);
+            out.push('\n');
+        } else if let Some(new) = &replacement {
+            writeln!(out, "W\t{new}\t{reading}\t{count}\t{last}\t{flags}").ok()?;
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod store_edit_tests {
+    use super::*;
+
+    #[test]
+    fn rename_and_delete_keep_other_records_and_flags() {
+        let rows = "W\t行\txing\t12\t100\t1\nW\t行\thang\t1\t90\t4\nW\tok\tok\t4\t50\t2\n";
+        let renamed = edit_word_store(rows.as_bytes(), "行", Some("型")).unwrap();
+        assert_eq!(renamed, rows.replace("行", "型"));
+        assert_eq!(edit_word_store(renamed.as_bytes(), "型", None).unwrap(), "W\tok\tok\t4\t50\t2\n");
+        assert!(edit_word_store(b"W\tbroken", "word", None).is_none());
+        assert!(edit_word_store(b"W\tok\tok\tnan\t50\t2", "ok", None).is_none());
+        assert!(edit_word_store(b"KXUSR1", "word", None).is_none());
+        assert!(edit_word_store(rows.as_bytes(), "行", Some("\t\n")).is_none());
+    }
 }
 
 impl UserModel {
@@ -558,7 +598,7 @@ impl UserModel {
                 reading.join(" "),
                 w.count,
                 w.last,
-                if w.pinned { 1 } else if w.pending { 4 } else { 0 }
+                if w.pinned { WORD_PINNED } else if w.pending { WORD_PENDING } else { 0 }
             ));
         }
         for (code, (word, count, last)) in &self.english {
@@ -599,7 +639,7 @@ impl UserModel {
             write_str_u16(&mut out, &reading);
             out.extend_from_slice(&w.count.to_le_bytes());
             out.extend_from_slice(&w.last.to_le_bytes());
-            out.push(if w.pinned { 1 } else if w.pending { 4 } else { 0 });
+            out.push(if w.pinned { WORD_PINNED } else if w.pending { WORD_PENDING } else { 0 });
         }
         out.extend_from_slice(&(self.english.len() as u32).to_le_bytes());
         for (code, (word, count, last)) in &self.english {
@@ -665,7 +705,7 @@ impl UserModel {
         let mut learned = Vec::new();
         let mut english = BTreeMap::new();
         let parsed = read_words_binary(raw, |word, reading, count, last, flags| {
-            if flags & 2 != 0 {
+            if flags & WORD_ENGLISH != 0 {
                 english.insert(reading.to_string(), (word.to_string(), count, last));
                 return;
             }
@@ -676,8 +716,8 @@ impl UserModel {
                 seq,
                 count,
                 last,
-                pinned: flags & 1 != 0,
-                pending: flags & 5 == 4,
+                pinned: flags & WORD_PINNED != 0,
+                pending: flags & (WORD_PINNED | WORD_PENDING) == WORD_PENDING,
                 custom: false,
             });
         });
@@ -742,8 +782,8 @@ impl UserModel {
                 }
                 let count = cols[3].parse().unwrap_or(1);
                 let last = cols[4].parse().unwrap_or(0);
-                let flags: u32 = cols[5].parse().unwrap_or(0);
-                if flags & 2 != 0 {
+                let flags = cols[5].parse::<u32>().unwrap_or(0) as u8;
+                if flags & WORD_ENGLISH != 0 {
                     self.english.insert(cols[2].to_string(), (cols[1].to_string(), count, last));
                     continue;
                 }
@@ -754,8 +794,8 @@ impl UserModel {
                     seq,
                     count,
                     last,
-                    pinned: flags & 1 != 0,
-                    pending: flags & 5 == 4,
+                    pinned: flags & WORD_PINNED != 0,
+                    pending: flags & (WORD_PINNED | WORD_PENDING) == WORD_PENDING,
                     custom: false,
                 });
             }

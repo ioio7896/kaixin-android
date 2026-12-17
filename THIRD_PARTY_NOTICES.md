@@ -27,6 +27,10 @@ assets. In particular:
   `app/src/main/assets/lexicon-notices/LICENSE.pinyin-data.md`. The reading
   index is derived from the desktop project's pinned pinyin data; the bundled
   word corpus mirrors the desktop project's `lexicon/` directory.
+- Android everyday vocabulary includes a filtered adaptation of
+  [Wanxiang Pinyin](https://github.com/amzxyz/rime-wanxiang) by amzxyz and
+  contributors under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+  See [the bundled attribution and changes](lexicon/life-expansion.md).
 - Emoji sequences and categories come from Unicode Emoji 17.0, with names
   and search keywords from Unicode CLDR 48.2 (Unicode License v3). The
   source notice and license in `data_sources/emoji/` are included in the APK.

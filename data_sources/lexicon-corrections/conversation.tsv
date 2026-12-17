@@ -1,0 +1,27 @@
+# Android 日常输入人工校准。词面、无声调读音、独立权重。保留异读供选字。
+乐	le	9306
+之	zhu	200
+由	yao	200
+有	wei	200
+以	si	200
+把	pa	200
+王	yu	300
+喝	kai	200
+明	meng	300
+么	yao	600
+约	yao	1000
+省	xian	300
+重	zhong	9622
+重	tong	200
+生	sheng	9800
+# 常用词组和可独立组合的短语，避免给完整句子加特例。
+祝你	zhu ni	8350
+祝您	zhu nin	8200
+请把	qing ba	8150
+请将	qing jiang	8000
+改到	gai dao	6500
+改成	gai cheng	7600
+回复	hui fu	9460
+收到	shou dao	9740
+晚安	wan an	9250
+社保	she bao	9400

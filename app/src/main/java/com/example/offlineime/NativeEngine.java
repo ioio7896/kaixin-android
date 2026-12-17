@@ -2,27 +2,27 @@ package com.example.offlineime;
 
 /** JNI bridge to the Rust pinyin engine (engine/ in the project root). */
 final class NativeEngine {
-    static final int MODE_PINYIN = 0;
-    static final int MODE_NINE = 1;
-    static final int MODE_ENGLISH = 2;
+    static final int MODE_PINYIN = EngineContract.MODE_PINYIN;
+    static final int MODE_NINE = EngineContract.MODE_NINE;
+    static final int MODE_ENGLISH = EngineContract.MODE_ENGLISH;
 
-    static final int FLAG_FULL = 1;
-    static final int FLAG_SHORT = 1 << 1;
-    static final int FLAG_FUZZY = 1 << 2;
-    static final int FLAG_SENTENCE = 1 << 3;
-    static final int FLAG_MIXED_ENGLISH = 1 << 4;
-    static final int FLAG_BASIC_CONTEXT = 1 << 5;
-    static final int FLAG_NAMES = 1 << 6;
-    static final int FLAG_CREATION = 1 << 7;
-    static final int FLAG_DOUBLE_INITIALS = 1 << 8;
-    static final int FLAG_NINE_COMPLETION = 1 << 9;
-    static final int FLAG_SPELLING_CORRECTION = 1 << 10;
-    static final int FLAG_TRADITIONAL = 1 << 11;
+    static final int FLAG_FULL = EngineContract.FLAG_FULL;
+    static final int FLAG_SHORT = EngineContract.FLAG_SHORT;
+    static final int FLAG_FUZZY = EngineContract.FLAG_FUZZY;
+    static final int FLAG_SENTENCE = EngineContract.FLAG_SENTENCE;
+    static final int FLAG_MIXED_ENGLISH = EngineContract.FLAG_MIXED_ENGLISH;
+    static final int FLAG_BASIC_CONTEXT = EngineContract.FLAG_BASIC_CONTEXT;
+    static final int FLAG_NAMES = EngineContract.FLAG_NAMES;
+    static final int FLAG_CREATION = EngineContract.FLAG_CREATION;
+    static final int FLAG_DOUBLE_INITIALS = EngineContract.FLAG_DOUBLE_INITIALS;
+    static final int FLAG_NINE_COMPLETION = EngineContract.FLAG_NINE_COMPLETION;
+    static final int FLAG_SPELLING_CORRECTION = EngineContract.FLAG_SPELLING_CORRECTION;
+    static final int FLAG_TRADITIONAL = EngineContract.FLAG_TRADITIONAL;
     /** Fuzzy pairs zh/z, ch/c, sh/s, n/l, h/f, ang/an, eng/en, ing/in, iang/ian start here. */
-    static final int FUZZY_SHIFT = 16;
+    static final int FUZZY_SHIFT = EngineContract.FUZZY_SHIFT;
 
     /** Separator between constraint parts. */
-    static final char UNIT = '\u001f';
+    static final char UNIT = (char) EngineContract.PART_SEPARATOR;
 
     private static final String[] STANDARD;
 
@@ -46,7 +46,7 @@ final class NativeEngine {
     /** Encoded query constraint followed by up to eight display paths. */
     static native String[] decodeShuangpin(String raw, String locks, int[] spans);
 
-    /** A byte indicating possible truncation, followed by little-endian candidate rows. */
+    /** Versioned KX frame decoded by CandidateCodec. */
     static native byte[] query(long handle, int mode, String raw, String constraint,
                                String previous2, String previous, int flags, int limit, int[] touches, String creationStrokes,
                                long cancelGen);
@@ -76,8 +76,8 @@ final class NativeEngine {
     static native String decodeWordsToText(byte[] raw);
     /** Well-formed learned-word rows (tab-joined), or null on an invalid payload. */
     static native String[] wordStoreRows(byte[] raw);
-    /** Serialises tab-joined learned-word rows to the plain-text store format. */
-    static native String wordStoreText(String[] rows);
+    /** Edit all matching readings in a binary or legacy learned-word store. Null replacement deletes. */
+    static native String editWordStore(byte[] raw, String word, String replacement);
     static native boolean forget(long handle, String word);
     static native boolean setPinned(long handle, String word, boolean pinned);
     static native String convertHan(long handle, String text, boolean traditional);

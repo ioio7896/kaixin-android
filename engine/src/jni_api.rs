@@ -1,6 +1,7 @@
 //! JNI entry points for `com.example.offlineime.NativeEngine`.
 //! Every call catches panics and returns an empty value instead.
 
+use crate::candidate_wire::write_text as write_candidate_text;
 use crate::dict::Backing;
 use crate::emoji;
 use crate::engine::{self, Engine, Request};
@@ -69,11 +70,6 @@ fn read_bytes(env: &JNIEnv, array: &JByteArray) -> Option<Vec<u8>> {
 
 fn new_string(env: &mut JNIEnv, value: &str) -> jstring {
     env.new_string(value).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
-}
-
-fn write_candidate_text(rows: &mut Vec<u8>, value: &str) {
-    rows.extend_from_slice(&(value.len() as i32).to_le_bytes());
-    rows.extend_from_slice(value.as_bytes());
 }
 
 /// SAFETY: `PinyinDictionary` protects `handle` with a `ReentrantReadWriteLock`;
@@ -204,7 +200,9 @@ pub extern "system" fn Java_com_example_offlineime_NativeEngine_decodeShuangpin(
         let Some((rows, offsets)) = crate::shuangpin::decode(&raw, &locks) else {
             return strings(&mut env, &[]);
         };
-        if !offsets.is_empty() && env.set_int_array_region(&spans, 0, &offsets).is_err() {
+        if !offsets.is_empty() && (spans.is_null()
+            || env.get_array_length(&spans).unwrap_or(0) < offsets.len() as jint
+            || env.set_int_array_region(&spans, 0, &offsets).is_err()) {
             return std::ptr::null_mut();
         }
         strings(&mut env, &rows)
@@ -236,7 +234,9 @@ pub extern "system" fn Java_com_example_offlineime_NativeEngine_query(
         let request = Request {
             mode,
             raw: &raw,
-            parts: engine::parse_parts(&constraint),
+            parts: if constraint.is_empty() { None } else {
+                Some(crate::constraints::for_input(&constraint, &raw)?)
+            },
             prev2: &prev2,
             prev: &prev,
             flags: flags as u32,
@@ -246,23 +246,7 @@ pub extern "system" fn Java_com_example_offlineime_NativeEngine_query(
         };
         let (candidates, may_have_more) = engine.query_cancellable(&request, &cancel).ok()?;
         cancel.check().ok()?;
-        let mut rows = Vec::with_capacity(1 + candidates.len() * 48);
-        rows.push(u8::from(may_have_more));
-        for c in candidates {
-            cancel.step().ok()?;
-            rows.extend_from_slice(&(c.consumed as i32).to_le_bytes());
-            rows.extend_from_slice(&c.tier.to_le_bytes());
-            rows.extend_from_slice(&(100_000 - c.cost).to_le_bytes());
-            write_candidate_text(&mut rows, &c.word);
-            write_candidate_text(&mut rows, c.original_word.as_deref().unwrap_or(""));
-            write_candidate_text(&mut rows, &c.reading);
-            rows.extend_from_slice(&(c.segments.len() as i32).to_le_bytes());
-            for segment in &c.segments {
-                write_candidate_text(&mut rows, segment);
-            }
-        }
-        cancel.check().ok()?;
-        Some(rows)
+        crate::candidate_wire::encode(&candidates, may_have_more, &cancel).ok()
     });
     rows.and_then(|rows| env.byte_array_from_slice(&rows).ok())
         .map(|array| array.into_raw()).unwrap_or(std::ptr::null_mut())
@@ -481,12 +465,13 @@ pub extern "system" fn Java_com_example_offlineime_NativeEngine_snapshotUserBina
         } else {
             Vec::new()
         };
-        let mut out = Vec::with_capacity(24 + words_bin.len() + ctx_bin.len());
+        let mut out = Vec::with_capacity(crate::protocol::SNAPSHOT_HEADER_BYTES as usize
+            + words_bin.len() + ctx_bin.len());
         out.extend_from_slice(&words_revision.to_le_bytes());
         out.extend_from_slice(&context_revision.to_le_bytes());
-        out.extend_from_slice(&(words_bin.len() as i32).to_le_bytes());
+        out.extend_from_slice(&i32::try_from(words_bin.len()).ok()?.to_le_bytes());
         out.extend_from_slice(&words_bin);
-        out.extend_from_slice(&(ctx_bin.len() as i32).to_le_bytes());
+        out.extend_from_slice(&i32::try_from(ctx_bin.len()).ok()?.to_le_bytes());
         out.extend_from_slice(&ctx_bin);
         Some(out)
     });
@@ -517,14 +502,17 @@ pub extern "system" fn Java_com_example_offlineime_NativeEngine_wordStoreRows(
     }
 }
 
-/// Serialises tab-joined learned-word rows to the plain-text store format.
+/// Keep record layout, flags and all readings on the Rust side during edits.
 #[no_mangle]
-pub extern "system" fn Java_com_example_offlineime_NativeEngine_wordStoreText(
-    mut env: JNIEnv, _class: JClass, rows: JObjectArray,
+pub extern "system" fn Java_com_example_offlineime_NativeEngine_editWordStore(
+    mut env: JNIEnv, _class: JClass, raw: JByteArray, word: JString, replacement: JString,
 ) -> jstring {
-    let rows = read_strings(&mut env, &rows);
-    let text_out = guard(String::new(), || crate::user::word_store_text(&rows));
-    new_string(&mut env, &text_out)
+    let result = guard(None, || {
+        let word = text(&mut env, &word);
+        let replacement = (!replacement.is_null()).then(|| text(&mut env, &replacement));
+        crate::user::edit_word_store(&read_bytes(&env, &raw)?, &word, replacement.as_deref())
+    });
+    result.as_deref().map(|value| new_string(&mut env, value)).unwrap_or(std::ptr::null_mut())
 }
 
 #[no_mangle]

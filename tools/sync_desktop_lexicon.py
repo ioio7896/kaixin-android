@@ -1,8 +1,8 @@
 """Mirror the desktop lexicon into the Android asset directory.
 
 This intentionally replaces old desktop-mirrored entries and preserves every
-desktop source file byte-for-byte while retaining explicit Android-only files
-(`en/kaixin_mixed_100.txt`, `zh/kaixin_requested_words.txt`) and mirroring the
+desktop source file byte-for-byte while retaining Android-only files listed
+in PRESERVED_ANDROID_FILES and mirroring the
 shared 26-category manifest (`shared/category_lexicons.json`) when present.
 """
 import argparse
@@ -12,6 +12,10 @@ import shutil
 PRESERVED_ANDROID_FILES = {
     Path("en/kaixin_mixed_100.txt"),
     Path("zh/kaixin_requested_words.txt"),
+    Path("zh/life_chat_hot.txt"),
+    Path("zh/life_modern_hot.txt"),
+    *(Path(f"zh/life_expand_{size}char.txt") for size in (2, 3, 4)),
+    Path("life-expansion.md"),
 }
 
 
@@ -31,6 +35,8 @@ def main():
     source_files = {path.relative_to(source): path for path in source.rglob("*") if path.is_file()}
     for relative, path in source_files.items():
         destination = target / relative
+        if relative in PRESERVED_ANDROID_FILES and destination.is_file():
+            continue
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, destination)
 

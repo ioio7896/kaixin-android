@@ -10,6 +10,11 @@ try {
         }
     }
     if ($env:JAVA_HOME) { $env:Path = (Join-Path $env:JAVA_HOME 'bin') + ';' + $env:Path }
+    # Keep project writes local while reusing dependencies cached by Android Studio.
+    $sharedCache = Join-Path $env:USERPROFILE '.gradle\caches'
+    if (-not $env:GRADLE_RO_DEP_CACHE -and (Test-Path -LiteralPath (Join-Path $sharedCache 'modules-2'))) {
+        $env:GRADLE_RO_DEP_CACHE = $sharedCache
+    }
     $env:GRADLE_USER_HOME = Join-Path $projectRoot '.gradle'
     $env:ANDROID_USER_HOME = Join-Path $projectRoot '.android'
     $epoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()

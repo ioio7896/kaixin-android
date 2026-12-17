@@ -1,4 +1,5 @@
 //! Xiaohe key assignments, raw key spans and reading alternatives.
+use crate::protocol::{PART_SEPARATOR, SHUANGPIN_DISPLAY_KEYS, SHUANGPIN_DISPLAY_PATHS};
 use crate::syllable::STANDARD;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -57,10 +58,13 @@ pub fn decode(raw: &str, locks: &str) -> Option<(Vec<String>, Vec<i32>)> {
     if raw.is_empty() || !raw.bytes().all(|c| c.is_ascii_lowercase() || c == b'\'') {
         return None;
     }
-    let locks: HashMap<usize, &str> = locks.split_terminator(';').filter_map(|item| {
-        let (start, reading) = item.split_once('=')?;
-        Some((start.parse().ok()?, reading))
-    }).collect();
+    let mut selected = HashMap::new();
+    for item in locks.split_terminator(';') {
+        let (position, reading) = item.split_once('=')?;
+        let position = position.parse::<usize>().ok()?;
+        if selected.insert(position, reading).is_some() { return None; }
+    }
+    let display = raw.len() <= SHUANGPIN_DISPLAY_KEYS as usize;
     let mut parts = Vec::new();
     let mut spans = Vec::new();
     let mut options = Vec::new();
@@ -70,24 +74,27 @@ pub fn decode(raw: &str, locks: &str) -> Option<(Vec<String>, Vec<i32>)> {
         let end = if raw.as_bytes().get(start + 1).is_some_and(|&c| c != b'\'') {
             start + 2
         } else { start + 1 };
-        let (kind, readings) = if let Some(&reading) = locks.get(&start) {
+        let (kind, readings) = if let Some(reading) = selected.remove(&start) {
+            // A stale lock must never reinterpret the two keys currently under it.
+            if end - start != 2 || encode(reading)? != raw[start..end] { return None; }
             ('=', vec![reading])
         } else {
             (if end == start + 1 { '^' } else { '|' }, choices(&raw[start..end]))
         };
         if readings.is_empty() { return None; }
         parts.push(format!("{kind}{start},{end},{}", readings.join(",")));
-        if raw.len() <= 96 {
+        if display {
             spans.extend_from_slice(&[start as i32, end as i32]);
             options.push(readings);
         }
         start = end;
     }
-    let mut rows = vec![parts.join("\u{1f}")];
-    if raw.len() <= 96 {
+    if parts.is_empty() || !selected.is_empty() { return None; }
+    let mut rows = vec![parts.join(&(PART_SEPARATOR as char).to_string())];
+    if display {
         // Enumerate in key order, advancing the rightmost ambiguous pair first.
         let mut indices = vec![0; options.len()];
-        for _ in 0..8 {
+        for _ in 0..SHUANGPIN_DISPLAY_PATHS {
             let path: Vec<_> = options.iter().zip(&indices).map(|(values, &i)| values[i]).collect();
             rows.push(path.join("'"));
             let Some(i) = (0..indices.len()).rev().find(|&i| indices[i] + 1 < options[i].len()) else { break };
@@ -96,4 +103,32 @@ pub fn decode(raw: &str, locks: &str) -> Option<(Vec<String>, Vec<i32>)> {
         }
     }
     Some((rows, spans))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_locks_do_not_select_an_unrelated_reading() {
+        for lock in ["broken", "1=ni;", "0=ni;0=ni;", "0=hao;", "2=hao;", "9=ni;"] {
+            assert!(decode("ni'hc", lock).is_none(), "{lock}");
+        }
+        let (rows, spans) = decode("ni'hc", "0=ni;3=hao;").unwrap();
+        assert_eq!(spans, [0, 2, 3, 5]);
+        assert_eq!(rows, ["=0,2,ni\u{1f}=3,5,hao", "ni'hao"]);
+        assert!(decode("''", "").is_none());
+    }
+
+    #[test]
+    fn display_limit_does_not_truncate_the_graph() {
+        let keys = "ni".repeat(SHUANGPIN_DISPLAY_KEYS as usize / 2);
+        let (rows, spans) = decode(&keys, "").unwrap();
+        assert_eq!(spans.len(), keys.len());
+        assert!(rows.len() > 1);
+        let (rows, spans) = decode(&(keys + "v"), "").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].ends_with("^96,97,zh"));
+        assert!(spans.is_empty());
+    }
 }

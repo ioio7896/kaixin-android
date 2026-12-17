@@ -19,6 +19,7 @@
 
 - **拼音输入**：支持 26 键、九宫格，以及小鹤双拼；支持全拼、简拼和混合输入。候选词会结合词库、输入匹配情况和本地使用习惯排序。
 - **九宫格选音**：按拼音完整度逐步出词，仍可解释为单音节时优先单字，完整输入两个音节后优先双字词，再随完整读音增加展示多字词。无需先点左侧路径；选定读音或添加分隔后严格按选择匹配。多音节输入保留首字供逐字选择，选字后继续处理剩余拼音。长按数字键可以输入数字。
+- **全拼单字匹配**可在「设置 → 输入体验 → 全拼单字匹配模式」切换。默认「精确匹配」下，输入完整音节 `ni` 时只保留对应读音的单字。选「智能补全」可在同音字之后看其他读音的单字，选「自由补全」可恢复原来的混合排序。输入 `n`、`nia` 等未完成音节仍可补全。简拼词、用户设置的快捷码、连续拼音、手动选择的读音、九键和双拼保持原有规则。
 - **九键候选补充**：简拼与混拼长词保留在后面；三四字词提前补全默认关闭，开启后最多补充两项，排在当前输入的匹配结果之后。冷启动、首屏和后台补充使用一致的排序规则。
 - **手写和笔画**：支持单字手写和横向单行连写，也可以使用笔画输入。连写时可手动分字，识别后还能逐字修改。
 - **离线语音**：点击工具栏麦克风，或在键盘布局中选择“语音”。首次授权录音后，回到输入框再次点击语音。说普通话时可预览识别文字，按停顿断句并添加句号，支持超过 30 秒的连续听写。点击“完成”输入，点击“取消”放弃。为限制单次输入的内存和上屏大小，文字达到约 2 万字时会停止录音并处理已有内容。密码等敏感输入框不提供语音。
@@ -30,11 +31,13 @@
 
 ### 常用内容和词库
 
+- **日常用语**：内置二至四字生活词和聊天短语，例如“取件”“充电宝”“发个定位”。普通补充词不参与三四字提前补全，精选表达和原有高频词保留补全资格。详见[词库来源与改动](lexicon/life-expansion.md)。
+
 - **自定义词**：添加、编辑和管理自己的词，也可以导入、导出或备份。备份支持设置口令；请妥善保管口令和备份文件。
 - **本地学习**：开启后，输入法可以记住常用词和上下文，帮助调整候选顺序；可在设置里关闭学习或清除记录。
 - **快捷短语**：保存常用文字，需要时从键盘面板选择。
 - **剪贴板**：新安装时默认开启剪贴板历史和后台自动记录。设为默认输入法且服务运行时，即使键盘隐藏，也可能记录新复制的文本。可在「设置 → 剪贴板」关闭历史，或将「记录模式」改为「仅键盘显示时」或「仅打开面板时」。普通记录默认最多保存 50 条，保留 7 天。
-- **表情**：支持用中文、英文或表情字符搜索，显示系统支持的旗帜、职业、家庭和其他表情。长按可收藏、调整收藏顺序或选择肤色。拼音候选可按首选中文词推荐表情。「显示黄脸文字标记」默认关闭，开启后可发送由接收应用解释的方括号文字。
+- **表情**：支持用中文、英文或表情字符搜索，显示系统支持的旗帜、职业、家庭和其他表情。长按可预览、收藏或选择肤色。收藏两项以上后，点「拖动排序」，长按要移动的表情并拖到目标位置。点「大小」可选小、中、大三档，点展开图标可增高面板。最近使用与默认推荐分开展示，切换分类时保留各自的滚动位置。颜文字支持按心情或场景跳转。拼音候选可按首选中文词推荐表情。「显示黄脸文字标记」默认关闭，开启后可发送由接收应用解释的方括号文字。
 
 ### 外观和布局
 
@@ -64,7 +67,7 @@
 
 ## 技术概览
 
-项目是原生 Android 应用，主要使用 Java，手写识别通过 C/C++ 和 JNI 调用 NCNN CPU 推理。应用包名为 `com.example.offlineime`，最低支持 Android 8.0（API 26），编译和目标 SDK 为 API 35。
+项目是原生 Android 应用，输入法服务与键盘继续使用原生 View。`OfflineImeService.java` 和 `KeyboardView.java` 负责系统生命周期和键盘组装。候选栏、按键触摸、造词、手写识别流程、语音会话、剪贴板、表情面板、词库管理与本地加密存储主要使用 Kotlin。Rust 负责拼音解析、候选召回和排序，手写与语音通过 JNI 调用 C++ 推理库。应用包名为 `com.example.offlineime`，最低支持 Android 8.0（API 26），编译和目标 SDK 为 API 35。
 
 | 部分 | 实现方式 |
 | --- | --- |
@@ -80,7 +83,7 @@
 
 ## 从源码构建
 
-需要 JDK 17、Python 3.11 或更新版本、Rust（rustup，含 `aarch64-linux-android`、`armv7-linux-androideabi`、`i686-linux-android`、`x86_64-linux-android` 四个目标）、Android SDK 35、NDK `27.2.12479018` 和 CMake `3.22.1`。项目使用 Gradle Wrapper 8.14.7 和 Android Gradle Plugin 8.13.2，Wrapper 下载启用官方 SHA-256 校验。Android Studio 可以协助安装 SDK、NDK 和 CMake；首次获取构建工具和依赖可能需要联网。
+需要 JDK 17、Python 3.11 或更新版本、Rust（rustup，含 `aarch64-linux-android`、`armv7-linux-androideabi`、`i686-linux-android`、`x86_64-linux-android` 四个目标）、Android SDK 35、NDK `27.2.12479018` 和 CMake `3.22.1`。项目使用 Gradle Wrapper 8.14.7、Android Gradle Plugin 8.13.2 和 Kotlin 2.2.20，Java 和 Kotlin 的 JVM 目标均为 17。Wrapper 下载启用官方 SHA-256 校验。Android Studio 可以协助安装 SDK、NDK 和 CMake；首次获取构建工具和依赖可能需要联网。
 
 ```bash
 git clone https://github.com/ioio7896/kaixin-android.git
@@ -95,7 +98,7 @@ cd kaixin-android
 .\tools\build_debug.ps1
 ```
 
-默认使用本地依赖缓存；首次缺少依赖时使用 `.\tools\build_debug.ps1 -Online` 获取构建依赖。旧入口 `tools/run_validation.ps1` 也转发到此静态构建流程，不再运行测试或连接设备。
+Windows 构建脚本优先使用项目依赖缓存，也可以只读复用 Android Studio 的默认 Gradle 缓存。首次缺少依赖时使用 `.\tools\build_debug.ps1 -Online` 获取构建依赖。旧入口 `tools/run_validation.ps1` 也转发到此静态构建流程，不再运行测试或连接设备。
 
 Lint 启用零告警门禁：出现任何错误或警告都会阻止导出 Debug APK，不使用基线或忽略规则隐藏问题。未使用的旧图标保存在 `design/unused-resources/`，不再编入安装包。
 
@@ -121,12 +124,56 @@ cargo run --manifest-path engine/Cargo.toml --release --bin evaluate -- build/pi
 
 报告按类别、输入键数及两者组合汇总首选命中率、前三命中率、返回范围内的召回率，以及查询耗时的 P50、P95、最大值。失败区列出每个首选未命中的用例，包含实际首选、期望词名次、消耗的输入长度，以及期望词成本减首选成本。期望词超出返回范围时，名次和成本差留空。小鹤双拼使用原始按键，九键使用数字串。带上文的用例以已上屏的前词作为第一列，评估时启用系统搭配，用户词库为空。
 
+### Kotlin 和 Rust 联合验证
+
+从项目根目录运行以下命令。Windows 使用 `.\gradlew.bat` 替换 `./gradlew`。JVM 测试会编译当前电脑架构的 Rust 动态库并加载正式词典，无需连接设备。打包脚本仍只做静态检查、编译、Lint 和 APK 校验。
+
+```bash
+python tools/engine_contract.py --check
+cargo test --manifest-path engine/Cargo.toml --offline --locked
+./gradlew :app:testDebugUnitTest :app:assembleDebugAndroidTest
+```
+
+- `WordCreationController.kt` 管理造词草稿与保存，`CustomWordStore.kt` 校验和持久化自定义词条。设备本地文件由 `SecureLocalStore.kt` 加密，用户导出的口令备份由 `WordBackup.kt` 处理。`PersonalDataIO.kt` 将后台写入和清除排在同一个队列中。
+- `CandidateHeaderView.kt` 管理首屏渲染与按下时选中的词条，`CandidatePanel.kt` 和 `RecycledCandidateLayout.kt` 管理展开后的候选。`KeyTouchRow.kt` 处理按键间隙和多点触摸。
+- `CandidateLookup.kt` 决定首屏与补全数量。`CandidatePipeline.kt` 负责分阶段查询，`CandidateQueryCoordinator.kt` 负责取消过期任务，`CandidateSession.kt` 管理可选结果与缓存。原生 View 和上屏逻辑留在 Android 层。
+- Rust 的中文召回与排序位于 `engine/src/engine/chinese.rs` 和 `chinese/ranking.rs`。组句、纠错补全、联想和读音路径分别在同目录的 `composition.rs`、`supplements.rs`、`suggestions.rs` 和 `paths.rs`。
+- `PinyinPathEditor.kt` 管理全拼和九键的读音锁定、光标偏移和分隔符，`ShuangpinInput.kt` 维护双拼选择。`engine/src/shuangpin.rs` 生成小鹤双拼读音和按键区间，`constraints.rs` 按原始输入校验查询区间。双拼超过 96 键时停止枚举显示路径，查询仍保留全部按键。
+- `PinyinDictionary.kt` 提供查询和学习接口，`NativeLexicon.kt` 在原生调用期间保护句柄。`PersonalDictionary.kt` 校验学习快照，`ManagedWords.kt` 协调设置页编辑与后台保存。Rust 的 `user.rs` 解析二进制或旧版文本记录，统一处理同一词条的所有读音。`DictionaryMigrationTest` 通过 JNI 验证词条编辑、快照边界和句柄关闭。
+- 修改 `engine/src/protocol.rs` 的模式、标志、匹配等级、路径限制或快照头长度后，执行 `python tools/engine_contract.py` 同步 `EngineContract.kt`。构建前会检查生成结果及 Java 和 Rust 的 JNI 方法签名。
+- 候选帧由 `candidate_wire.rs` 写入、`CandidateCodec.kt` 读取。帧头为 `KX`、版本字节、标志字节和小端 32 位行数。每行依次存储消耗键数、等级、分数、显示词、原词、读音、分段数及分段。整数和 UTF-8 字符串的字节长度为小端 32 位。若修改布局，请同步更新版本、两端代码及共用样本 `engine/tests/fixtures/candidates.bin`。这是进程内接口，不改变词典、用户词库或备份文件格式。
+- `NativeEngineIntegrationTest` 实测桌面 JVM 的查询、JNI 传输和 Kotlin 解码耗时。仅测 Rust 批量编码可执行 `cargo test --manifest-path engine/Cargo.toml --release --lib batch_encoding -- --ignored --nocapture`。手机按键到候选可点的延迟需要单独测量。
+
+### 离线表情搜索验证
+
+在 Android 构建生成 `build/emoji-assets/emoji/catalog.tsv` 后，可单独运行以下测试。
+
+```powershell
+cargo test --manifest-path engine/Cargo.toml --release --lib emoji::tests -- --include-ignored --nocapture
+```
+
+它将同一批中文、拼音、英文、组合词和表情查询分别送入全表扫描与字符倒排索引，校验返回项与顺序，输出桌面端总耗时。该测试将目录内所有 Emoji 视为可用，不计入设备字形检查、JNI 调用、颜文字和界面绘制。Android 设备测试中的 `00_emoji_and_kaomoji`、`51_emoji_worker_and_search` 和 `52_emoji_size_height_and_favorite_drag` 覆盖实际界面和异步加载。
+
+### 候选排序回归
+
+准备好本地 Cargo 依赖后，在项目根目录执行以下命令。排序回归独立于 APK 打包，不需要连接手机。
+
+```powershell
+python tools/check_ranking.py
+```
+
+脚本从当前源码、词表和表情数据重新编译独立词典，输出 `build/ranking/report.tsv`。它核对用例文件的 SHA-256、抽样词对应的输入码，检查人工集在 24、72、256 个候选上限下首选的词面、消耗键数、读音和分词是否一致，并按类别比较首选、前三和召回数量。回归模式会预热同一输入的查询缓存，测独立查询耗时请使用上面的普通评估命令。
+
+`engine/eval/baseline.json` 记录同一批用例下调整前的数据和当前最低命中数量。变更用例时，先用新旧引擎分别跑同一套用例，核对逐条变化后再更新基线。旧人工集的三条误码已改为 `mbf`、`bkq`、`shrufa`。抽样集保留原有 319 组有效编码，另外 181 组按原词长度从编译词典的单一读音词中补齐，排除原集合中的词，按词面 UTF-8 的 SHA-256 升序取样。每个词包含全拼、简拼和三类混拼。抽样用于检查词库覆盖，不代表日常输入的使用频率。
+
+Android 单独维护的读音权重和短语在 `data_sources/lexicon-corrections/conversation.tsv`，按“词面、空格分隔的拼音、权重”三列存放，仅覆盖相同词面与读音的权重。上下文搭配在 `data_sources/language-model/collocations.tsv`。调整后可运行 `cargo test --manifest-path engine/Cargo.toml --offline --locked` 和上面的排序回归。
+
 个人数据读写通过后台串行队列处理，键盘和快捷短语设置页读取内存快照。解密或格式读取失败时保留原文件，暂停覆盖并显示错误提示；可以重新打开相关页面重试。静态检查和编译成功不能替代设备上的实际性能与兼容性验证。
 
 ## 项目结构
 
 ```text
-app/src/main/java/       输入法服务、键盘、候选、设置和本地数据
+app/src/main/java/       Kotlin 和 Java 输入法服务、键盘、候选、设置和本地数据
 app/src/main/cpp/        手写识别的 JNI 和原生代码
 app/src/main/assets/     模型、字典、表情及其他随应用打包的资源
 engine/                  Rust 拼音引擎与词典编译器（dictgen）
@@ -140,6 +187,14 @@ downloads/               Git LFS 管理的 Debug APK
 引擎词典由本地词表在构建时生成，安装后不依赖桌面项目或网络。更新桌面词库镜像及单字读音索引的工具位于 `tools/`；来源、许可和具体处理方式应参照相应目录中的说明。
 
 修改二进制词典布局或字段含义时，必须递增 `engine/src/dict.rs` 中的 `VERSION`。编译器使用同一版本号写入文件，引擎在打开时拒绝不同版本。
+
+### 维护 Android 生活扩充词表
+
+APK 构建直接读取 `lexicon/zh` 中的五张生成表，包括 `life_chat_hot.txt`、`life_modern_hot.txt` 及 `life_expand_2char.txt` 至 `life_expand_4char.txt`。普通安装和输入均无需联网。
+
+在项目根目录运行 `python tools/build_life_lexicon.py` 即可用 Python 3.10 或更高版本离线重建这五张表。生成器只用标准库，从源码包内的四份[万象词库快照](lexicon/life-expansion.md)、项目优先级及读音清单、jieba 词性和当前基础词表生成。生成时会排除全部五个旧输出文件。若需修改精选词，请编辑 `data_sources/life/priorities.txt` 和 `readings.tsv`，然后再生成。
+
+可在 [逐词来源表](data_sources/life/sources.tsv) 检索一个词，按行号核对原料，在 [生成清单](data_sources/life/manifest.json) 查看输入与输出的 SHA-256。字段说明、规则及复现方法见[维护说明](data_sources/life/README.md)。这份来源记录覆盖 Android 新增的五张生活词表，其他历史词典沿用各自的来源记录。
 
 ## 许可证与再分发规则
 

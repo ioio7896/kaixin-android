@@ -33,6 +33,7 @@ pub struct Index {
     texts: Vec<TextEntry>,
     wechat: Vec<WeChatEntry>,
     base_of: FxHashMap<String, String>,
+    postings: FxHashMap<char, Vec<u32>>,
 }
 
 const PINYIN_EXPANSIONS: &[(&str, &str)] = &[
@@ -107,7 +108,50 @@ pub fn build(item_rows: &[String], text_rows: &[String], wechat_rows: &[String])
         });
     }
 
-    Index { items, texts, wechat, base_of }
+    // One sorted posting per character. Keep the original catalog order for ranking ties.
+    let mut postings = FxHashMap::<char, Vec<u32>>::default();
+    for (id, item) in items.iter().enumerate().filter(|(_, item)| item.visible) {
+        for ch in item.searchable.chars().chain(item.glyph_key.chars()).chain(item.name_lower.chars()) {
+            let list = postings.entry(ch).or_default();
+            if list.last() != Some(&(id as u32)) {
+                list.push(id as u32);
+            }
+        }
+    }
+    Index { items, texts, wechat, base_of, postings }
+}
+
+impl Index {
+    // Substrings must contain the rarest character of at least one spelling of
+    // every term. Use the cheapest union, then verify the full predicate below.
+    fn candidates(&self, variants: &[Vec<String>]) -> Option<Vec<u32>> {
+        let mut cheapest = None;
+        let mut cost = self.items.len();
+        for term in variants {
+            let mut lists = Vec::with_capacity(term.len());
+            for spelling in term {
+                let ids = spelling.chars().filter(|&c| c != '\u{fe0f}')
+                    .map(|ch| self.postings.get(&ch).map(Vec::as_slice).unwrap_or_default())
+                    .min_by_key(|ids| ids.len())?;
+                lists.push(ids);
+            }
+            let count = lists.iter().map(|ids| ids.len()).sum::<usize>();
+            if count < cost {
+                cost = count;
+                cheapest = Some(lists);
+            }
+        }
+        let lists = cheapest?;
+        let mut ids = Vec::with_capacity(cost);
+        for list in &lists {
+            ids.extend_from_slice(list);
+        }
+        if lists.len() > 1 {
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        Some(ids)
+    }
 }
 
 pub fn search(
@@ -117,6 +161,18 @@ pub fn search(
     recent: &[String],
     custom: &[String],
     include_wechat: bool,
+) -> Vec<String> {
+    search_impl(index, query, favorites, recent, custom, include_wechat, true)
+}
+
+fn search_impl(
+    index: &Index,
+    query: &str,
+    favorites: &[String],
+    recent: &[String],
+    custom: &[String],
+    include_wechat: bool,
+    use_postings: bool,
 ) -> Vec<String> {
     let normalized = query.trim().to_lowercase();
     if normalized.is_empty() {
@@ -151,7 +207,11 @@ pub fn search(
     let mut best: FxHashMap<String, (i32, i32, i32)> = FxHashMap::default();
     let mut order = 0i32;
 
-    for item in &index.items {
+    let candidates = use_postings.then(|| index.candidates(&variants)).flatten();
+    let count = candidates.as_ref().map_or(index.items.len(), Vec::len);
+    for pos in 0..count {
+        let id = candidates.as_ref().map_or(pos, |ids| ids[pos] as usize);
+        let item = &index.items[id];
         if !item.visible {
             continue;
         }
@@ -263,6 +323,64 @@ fn add_best(
             if !(tier < existing.0 || (tier == existing.0 && rank < existing.1)) => {}
         _ => {
             map.insert(glyph.to_string(), (tier, rank, order));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const QUERIES: &[&str] = &[
+        "笑", "大笑", "kaixin", "kx", "爱心", "红色", "dog", "cat", "skin tone",
+        "人", "太阳", "smiling face", "xiao", "开心", "shoudao", "咖啡", "赞",
+        "❤️", "❤", "👍🏽", "笑 猫", "生日", "没有这个词", "🎁", "a", "😾",
+    ];
+
+    fn check(index: &Index, query: &str) {
+        let run = |indexed| search_impl(index, query, &["😁".into()], &["👍🏽".into()],
+            &["自定义".into()], true, indexed);
+        assert_eq!(run(true), run(false), "{query}");
+    }
+
+    #[test]
+    fn postings_keep_aliases_literals_and_order() {
+        let rows = [
+            "😁\t开怀\t笑 开心 grin\t😁\t1", "😆\t笑脸\t开心 大笑\t😆\t1",
+            "❤️\t红心\t红色 爱心\t❤️\t1", "👍🏽\t赞\t赞 skin tone\t👍\t1",
+            "😾\t生气的猫\t猫\t😾\t0", "🧡\t橙心\t爱心\t🧡\t1",
+        ].map(String::from);
+        let idx = build(&rows, &["(^_^)\t微笑\t开心 笑".into()], &["[笑]\t笑".into()]);
+        for query in QUERIES.iter().copied().chain(["❤️️", "开怀", "自定义", "[笑]", "笑 开心"]) {
+            check(&idx, query);
+        }
+        assert_eq!(search(&idx, "❤", &[], &[], &[], false), ["❤️"]);
+        assert_eq!(search(&idx, "kx", &[], &[], &[], false), ["😁", "😆", "(^_^)"]);
+    }
+
+    #[test]
+    #[ignore = "requires :app:generateEmojiCatalog; run in release mode"]
+    fn benchmark_emoji_postings() {
+        use std::{hint::black_box, time::Instant};
+        let data = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"),
+            "/../build/emoji-assets/emoji/catalog.tsv")).unwrap();
+        let rows: Vec<_> = data.lines().map(|row| {
+            let fields: Vec<_> = row.split('\t').collect();
+            format!("{}\t{}\t{} | {}\t{}\t1", fields[1], fields[2], fields[2..6].join(" | "), fields[0], fields[6])
+        }).collect();
+        let start = Instant::now();
+        let idx = build(&rows, &[], &[]);
+        println!("rows={} build={:?} posting_capacity_bytes={}", rows.len(), start.elapsed(),
+            idx.postings.values().map(|v| v.capacity() * 4).sum::<usize>());
+        for q in QUERIES { check(&idx, q); }
+        for indexed in [false, true] {
+            let start = Instant::now();
+            for _ in 0..100 {
+                for q in QUERIES {
+                    black_box(search_impl(&idx, q, &[], &[], &[], false, indexed));
+                }
+            }
+            println!("indexed={indexed} queries={} elapsed={:?}", QUERIES.len() * 100, start.elapsed());
         }
     }
 }

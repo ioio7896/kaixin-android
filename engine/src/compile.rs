@@ -251,6 +251,13 @@ pub fn build(root: &Path, out: &Path, emoji_catalog: Option<&Path>) -> Result<Su
         b.load_three_column(&lexicon, &pronunciation_aliases, FLAG_CORE, ScoreMerge::Override)?;
     }
 
+    // Android-specific overrides survive desktop lexicon sync. Apply to a
+    // (word, reading) only, leaving other readings and user entries intact.
+    let conversation = corrections.join("conversation.tsv");
+    if conversation.is_file() {
+        b.load_three_column(&corrections, &conversation, FLAG_CORE, ScoreMerge::Override)?;
+    }
+
     for line in read_lines(&lexicon.join("en/kaixin_common_english.txt"))? {
         let cols: Vec<&str> = line.split('\t').collect();
         if cols.len() < 3 { continue; }

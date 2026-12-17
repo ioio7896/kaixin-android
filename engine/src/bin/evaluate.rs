@@ -193,11 +193,33 @@ impl Summary {
     }
 }
 
+// A string in the dictionary pool alone does not prove this reading exists.
+fn sampled_reading_exists(engine: &Engine, case: &Case<'_>) -> bool {
+    let Some(id) = engine.dict.word_id(case.expected) else { return false };
+    engine.dict.entries_of_word(id).into_iter().any(|entry| {
+        let syllables = engine.dict.entry_syllables(&entry);
+        let mut code = String::new();
+        for (i, id) in syllables.iter().enumerate() {
+            let syllable = engine.syllables().name(*id);
+            let full = match case.kind {
+                "full" => true,
+                "mixed_head" => i == 0,
+                "mixed_tail" => i + 1 == syllables.len(),
+                "mixed_alternate" => i % 2 == 1,
+                _ => false,
+            };
+            code.push_str(if full { syllable } else { &syllable[..1] });
+        }
+        code == case.raw
+    })
+}
+
 fn evaluate_set(
     engine: &Engine,
     path: &Path,
     name: &str,
     curated: bool,
+    check_frames: bool,
     pairs: &BTreeMap<[u8; 2], Vec<String>>,
     report: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -218,13 +240,17 @@ fn evaluate_set(
             )
         };
         let case = Case::parse(line, curated).ok_or_else(invalid)?;
+        if !curated && !sampled_reading_exists(engine, &case) {
+            return Err(format!("{}:{}: no matching reading for {} ({})",
+                path.display(), index + 1, case.expected, case.raw).into());
+        }
         let parts = if case.kind == "xiaohe" {
             Some(xiaohe_parts(case.raw, pairs).ok_or_else(invalid)?)
         } else {
             None
         };
         let numeric = case.kind == "nine";
-        let request = Request {
+        let mut request = Request {
             mode: if numeric { MODE_NINE } else { MODE_PINYIN },
             raw: case.raw,
             parts,
@@ -235,9 +261,30 @@ fn evaluate_set(
             touch_corrections: &[],
             creation_strokes: "",
         };
+        let mut frames = Vec::new();
+        if check_frames && curated {
+            // Match Android's query order, including first-frame cache reuse.
+            for limit in [24, 72] {
+                request.limit = limit;
+                frames.push((limit, engine.query(&request).into_iter().next()));
+            }
+            request.limit = LIMIT;
+        }
         let started = Instant::now();
         let candidates = engine.query(&request);
         let elapsed_us = started.elapsed().as_micros();
+        for (limit, frame) in frames {
+            let same = match (frame, candidates.first()) {
+                (Some(a), Some(b)) => a.word == b.word && a.consumed == b.consumed
+                    && a.reading == b.reading && a.segments == b.segments,
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                return Err(format!("{}:{}: first choice differs at limit {limit} for {}",
+                    path.display(), index + 1, case.raw).into());
+            }
+        }
         let expected_index = candidates
             .iter()
             .position(|candidate| candidate.word == case.expected);
@@ -301,9 +348,10 @@ fn evaluate_set(
     Ok(())
 }
 
-fn evaluate(report: &Path) -> Result<(), Box<dyn std::error::Error>> {
+fn evaluate(report: &Path, check_dict: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let dictionary = project.join("build/engine-assets/engine/kaixin.dict");
+    let dictionary = check_dict.map(Path::to_path_buf)
+        .unwrap_or_else(|| project.join("build/engine-assets/engine/kaixin.dict"));
     let data = fs::read(&dictionary)
         .map_err(|err| format!("cannot read {}: {err}", dictionary.display()))?;
     let engine = Engine::new(Backing::Owned(data))?;
@@ -324,6 +372,7 @@ fn evaluate(report: &Path) -> Result<(), Box<dyn std::error::Error>> {
         &project.join("engine/eval/curated.tsv"),
         "curated",
         true,
+        check_dict.is_some(),
         &pairs,
         &mut report,
     )?;
@@ -331,6 +380,7 @@ fn evaluate(report: &Path) -> Result<(), Box<dyn std::error::Error>> {
         &engine,
         &project.join("app/src/androidTest/assets/pinyin-evaluation.tsv"),
         "sampled",
+        false,
         false,
         &pairs,
         &mut report,
@@ -341,11 +391,15 @@ fn evaluate(report: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [report] = args.as_slice() else {
-        eprintln!("usage: cargo run --release --bin evaluate -- <report.tsv>");
-        std::process::exit(2);
+    let (report, check_dict) = match args.as_slice() {
+        [report] => (report, None),
+        [report, flag, dict] if flag == "--check" => (report, Some(Path::new(dict))),
+        _ => {
+            eprintln!("usage: evaluate <report.tsv> [--check <dictionary>]");
+            std::process::exit(2);
+        }
     };
-    if let Err(err) = evaluate(Path::new(report)) {
+    if let Err(err) = evaluate(Path::new(report), check_dict) {
         eprintln!("evaluate: {err}");
         std::process::exit(1);
     }

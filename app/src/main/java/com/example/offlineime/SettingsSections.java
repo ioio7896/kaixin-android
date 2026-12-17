@@ -53,7 +53,7 @@ enum SettingsSections {
     /** “输入体验”恢复默认时清除的键。 */
     static final String[] INPUT_KEYS = {
             "output_script", "default_layout", "mixed_english", "paired_punctuation", "gesture_hints",
-            "pinyin_scheme", "nine_key_swipe_numbers", "nine_key_labels", "nine_short_words",
+            "pinyin_scheme", DictionaryOptions.PREF_SINGLE_MODE, "nine_key_swipe_numbers", "nine_key_labels", "nine_short_words",
             "nine_word_completion", "full_pinyin", "short_pinyin", "mixed_pinyin", "double_initials",
             "next_word_prediction", "emoji_candidates", "emoji_legacy_markers", "basic_context",
             "sentence_prediction", "nine_sentence_prediction", "spelling_correction", "touch_correction",

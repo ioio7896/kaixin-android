@@ -1,5 +1,12 @@
 plugins {
     id "com.android.application"
+    id "org.jetbrains.kotlin.android"
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
 }
 
 // Configure the relocated output directory before AGP resolves its generated
@@ -27,6 +34,7 @@ if (activeAbis.isEmpty()) {
 }
 
 android {
+    sourceSets.test.resources.srcDir("../engine/tests/fixtures")
     namespace = "com.example.offlineime"
     compileSdk 35
     ndkVersion = "27.2.12479018"
@@ -244,7 +252,13 @@ tasks.register("buildEngineLibraries", Copy) {
     }
     into(engineLibs)
 }
+tasks.register("checkEngineContract", Exec) {
+    workingDir rootProject.projectDir
+    commandLine "python", "tools/engine_contract.py", "--check"
+}
+
 tasks.named("preBuild").configure {
+    dependsOn("checkEngineContract")
     dependsOn("buildEngineDictionary", "copyLexiconNotices", "buildEngineLibraries")
 }
 
@@ -331,6 +345,22 @@ tasks.register("exportDebugApks") {
         report.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(exported)), "UTF-8")
         logger.lifecycle("Exported timestamped debug APKs: ${exported.collect { it.file }}")
     }
+}
+
+// JVM tests load the host architecture JNI library and the production dictionary.
+def hostEngine = tasks.register("buildHostEngine", Exec) {
+    inputs.files(engineSources)
+    outputs.file(new File(engineDir, "target/release/" + System.mapLibraryName("kaixin_engine")))
+    workingDir engineDir
+    commandLine cargoExecutable, "build", "--locked", "--release", "--lib"
+}
+
+tasks.withType(Test).configureEach {
+    dependsOn(hostEngine, "buildEngineDictionary")
+    inputs.file(hostEngine.map { it.outputs.files.singleFile })
+    inputs.file(engineAssets.map { it.file("engine/kaixin.dict") })
+    systemProperty "java.library.path", "../engine/target/release"
+    systemProperty "kaixin.dictionary", "../build/engine-assets/engine/kaixin.dict"
 }
 
 // Gradle's Windows test worker can misdecode non-ASCII paths in its generated

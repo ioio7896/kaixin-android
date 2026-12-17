@@ -1,0 +1,221 @@
+# 开心输入法 Android · 219 条 · 工具生成，详见 ../life-expansion.md
+# amzxyz 万象拼音（CC BY 4.0）及项目编辑数据，分数为本项目候选排序值。
+二维码	er wei ma	8460
+付款码	fu kuan ma	8460
+充电器	chong dian qi	8460
+充电宝	chong dian bao	8460
+发个位置	fa ge wei zhi	8460
+发个定位	fa ge ding wei	8460
+发定位	fa ding wei	8460
+发消息	fa xiao xi	8460
+发给我	fa gei wo	8460
+发过来	fa guo lai	8460
+取件码	qu jian ma	8460
+外卖	wai mai	8460
+定位	ding wei	8460
+快递	kuai di	8460
+截图	jie tu	8460
+手机号	shou ji hao	8460
+手机号码	shou ji hao ma	8460
+手机没电	shou ji mei dian	8460
+打电话	da dian hua	8460
+打车	da che	8460
+扫一下	sao yi xia	8460
+扫码	sao ma	8460
+支付宝	zhi fu bao	8460
+收货地址	shou huo di zhi	8460
+朋友圈	peng you quan	8460
+视频通话	shi pin tong hua	8460
+转账	zhuan zhang	8460
+验证码	yan zheng ma	8460
+上门取件	shang men qu jian	7780
+下单	xia dan	7780
+下班	xia ban	7780
+会议室	hui yi shi	7780
+停车场	ting che chang	7780
+充电线	chong dian xian	7780
+公交车	gong jiao che	7780
+到家	dao jia	7780
+到货	dao huo	7780
+包裹	bao guo	7780
+取件	qu jian	7780
+取货	qu huo	7780
+取货码	qu huo ma	7780
+取餐	qu can	7780
+取餐码	qu can ma	7780
+回家	hui jia	7780
+地址	di zhi	7780
+地铁站	di tie zhan	7780
+外卖到了	wai mai dao le	7780
+密码	mi ma	7780
+快递到了	kuai di dao le	7780
+快递单号	kuai di dan hao	7780
+快递柜	kuai di gui	7780
+快递驿站	kuai di yi zhan	7780
+打卡	da ka	7780
+数据线	shu ju xian	7780
+无线网	wu xian wang	7780
+没有信号	mei you xin hao	7780
+申请退款	shen qing tui kuan	7780
+电话号码	dian hua hao ma	7780
+红绿灯	hong lv deng	7780
+耳机	er ji	7780
+联系客服	lian xi ke fu	7780
+请假	qing jia	7780
+车牌号	che pai hao	7780
+连不上	lian bu shang	7780
+连不上网	lian bu shang wang	7780
+退款	tui kuan	7780
+配送	pei song	7780
+下车了	xia che le	7100
+买单	mai dan	7100
+仅退款	jin tui kuan	7100
+优惠券	you hui quan	7100
+余额不足	yu e bu zu	7100
+充电	chong dian	7100
+充电头	chong dian tou	7100
+出发了	chu fa le	7100
+发地址	fa di zhi	7100
+发照片	fa zhao pian	7100
+发货	fa huo	7100
+取快递	qu kuai di	7100
+取消订单	qu xiao ding dan	7100
+堵车	du che	7100
+外卖员	wai mai yuan	7100
+寄快递	ji kuai di	7100
+密码忘了	mi ma wang le	7100
+已发货	yi fa huo	7100
+开热点	kai re dian	7100
+快充	kuai chong	7100
+快递员	kuai di yuan	7100
+截个图	jie ge tu	7100
+手机壳	shou ji ke	7100
+打包	da bao	7100
+扫码支付	sao ma zhi fu	7100
+拿外卖	na wai mai	7100
+换乘	huan cheng	7100
+提货码	ti huo ma	7100
+插座	cha zuo	7100
+支付成功	zhi fu cheng gong	7100
+收件人	shou jian ren	7100
+收款	shou kuan	7100
+收款码	shou kuan ma	7100
+收货	shou huo	7100
+收货码	shou huo ma	7100
+放前台	fang qian tai	7100
+放在门口	fang zai men kou	7100
+放门口	fang men kou	7100
+放门口吧	fang men kou ba	7100
+点外卖	dian wai mai	7100
+短信	duan xin	7100
+确认收货	que ren shou huo	7100
+耳机盒	er ji he	7100
+自提点	zi ti dian	7100
+蓝牙	lan ya	7100
+表情包	biao qing bao	7100
+详细地址	xiang xi di zhi	7100
+语音消息	yu yin xiao xi	7100
+请放门口	qing fang men kou	7100
+账号	zhang hao	7100
+身份证	shen fen zheng	7100
+车票	che piao	7100
+车站	che zhan	7100
+退货	tui huo	7100
+退货退款	tui huo tui kuan	7100
+送货上门	song huo shang men	7100
+送达	song da	7100
+邮件	you jian	7100
+重启	chong qi	7100
+重新登录	chong xin deng lu	7100
+银行卡	yin hang ka	7100
+门牌号	men pai hao	7100
+静音	jing yin	7100
+高铁站	gao tie zhan	7100
+咖啡店	ka fei dian	6270
+收件	shou jian	6270
+短信通知	duan xin tong zhi	6270
+还书	huan shu	6270
+还车	huan che	6270
+不加糖	bu jia tang	6190
+不要辣	bu yao la	6190
+买菜	mai cai	6190
+代取	dai qu	6190
+代收	dai shou	6190
+便利店	bian li dian	6190
+做饭	zuo fan	6190
+停车位	ting che wei	6190
+停车费	ting che fei	6190
+催单	cui dan	6190
+充电桩	chong dian zhuang	6190
+充话费	chong hua fei	6190
+免打扰	mian da rao	6190
+公交站	gong jiao zhan	6190
+出租车	chu zu che	6190
+到付	dao fu	6190
+到店	dao dian	6190
+到货了	dao huo le	6190
+包邮	bao you	6190
+医保卡	yi bao ka	6190
+去冰	qu bing	6190
+发票	fa piao	6190
+发票抬头	fa piao tai tou	6190
+取件时间	qu jian shi jian	6190
+取钱	qu qian	6190
+咖啡	ka fei	6190
+售后	shou hou	6190
+堂食	tang shi	6190
+奶茶	nai cha	6190
+宵夜	xiao ye	6190
+家长群	jia zhang qun	6190
+寄件	ji jian	6190
+少冰	shao bing	6190
+少糖	shao tang	6190
+开票	kai piao	6190
+微辣	wei la	6190
+截屏	jie ping	6190
+投屏	tou ping	6190
+挂号	gua hao	6190
+换货	huan huo	6190
+接单	jie dan	6190
+接孩子	jie hai zi	6190
+改签	gai qian	6190
+放学了	fang xue le	6190
+断网	duan wang	6190
+早餐	zao can	6190
+洗衣机	xi yi ji	6190
+派送	pai song	6190
+流量包	liu liang bao	6190
+点单	dian dan	6190
+热水器	re shui qi	6190
+物业费	wu ye fei	6190
+电动车	dian dong che	6190
+电饭锅	dian fan guo	6190
+空调	kong tiao	6190
+签收	qian shou	6190
+续费	xu fei	6190
+网约车	wang yue che	6190
+自提	zi ti	6190
+菜市场	cai shi chang	6190
+行李箱	xing li xiang	6190
+行程码	xing cheng ma	6190
+补发	bu fa	6190
+订单号	ding dan hao	6190
+话费	hua fei	6190
+请个假	qing ge jia	6190
+请假条	qing jia tiao	6190
+跑腿	pao tui	6190
+路由器	lu you qi	6190
+转给你	zhuan gei ni	6190
+运费	yun fei	6190
+运费险	yun fei xian	6190
+还款	huan kuan	6190
+还给你	huan gei ni	6190
+还钱	huan qian	6190
+迟到了	chi dao le	6190
+退回	tui hui	6190
+退票	tui piao	6190
+送上门	song shang men	6190
+遥控器	yao kong qi	6190
+门禁卡	men jin ka	6190
+顺风车	shun feng che	6190
+预约挂号	yu yue gua hao	6190

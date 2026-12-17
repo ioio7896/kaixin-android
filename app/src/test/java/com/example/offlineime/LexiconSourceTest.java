@@ -44,7 +44,9 @@ public class LexiconSourceTest {
 
     @Test public void representativeBundledEntriesRemainAvailable() throws IOException {
         assertTrue(contains(lexiconRoot().resolve("zh-ext/technology.txt"),
-                "生成式人工智能\tsheng cheng shi ren gong zhi neng\t8800"));
+                "生成式人工智能\tsheng cheng shi ren gong zhi neng\t6800"));
+        assertTrue(contains(lexiconRoot().resolve("zh/modern_life.txt"),
+                "生成式人工智能\tsheng cheng shi ren gong zhi neng\t7400"));
         assertTrue(contains(lexiconRoot().resolve("en/kaixin_common_english.txt"),
                 "the\tthe\t10000"));
     }

@@ -2,6 +2,11 @@ downloads/kaixin-android-debug.apk filter=lfs diff=lfs merge=lfs -text
 
 # These files are validated against SHA-256 hashes during the build.
 /lexicon/zh-ext/*.txt text eol=lf
+/data_sources/life/*.gz binary
+/data_sources/life/*.tsv text eol=lf
+/data_sources/life/*.txt text eol=lf
+/lexicon/zh/life_expand_*.txt text eol=lf
+/lexicon/zh/life_*_hot.txt text eol=lf
 /app/src/main/assets/handwriting/**/*.ncnn.param text eol=lf
 /app/src/main/assets/handwriting/charset.json text eol=lf
 /app/src/main/assets/handwriting/extended/characters.json text eol=lf

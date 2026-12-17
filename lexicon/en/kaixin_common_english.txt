@@ -16320,7 +16320,7 @@ vaughan	vaughan	1863
 venezuelan	venezuelan	1863
 vis	vis	1862
 vivian	vivian	1862
-vivo	vivo	1861
+autocorrect	autocorrect	1861
 wager	wager	1861
 walled	walled	1860
 warehouses	warehouses	1860

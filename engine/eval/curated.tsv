@@ -303,10 +303,10 @@ short	za	早安
 short	gm	感冒
 short	wsm	为什么
 short	smy	什么样
-short	nbf	没办法
+short	mbf	没办法
 short	dbq	对不起
 short	mgx	没关系
-short	bkh	不客气
+short	bkq	不客气
 short	mwt	没问题
 short	kdh	开大会
 short	xqj	下期见
@@ -351,7 +351,7 @@ mixed_tail	yqi	一起
 mixed_alternate	wshenme	为什么
 mixed_alternate	bkeq	不客气
 mixed_alternate	dbuq	对不起
-mixed_alternate	shlufa	输入法
+mixed_alternate	shrufa	输入法
 
 # 输入末尾停在未打完的音节。
 prefix	niha	你好

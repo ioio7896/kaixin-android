@@ -120,6 +120,14 @@
     <string name="settings_pref_mixed_english">中文键盘显示英文候选</string>
     <string name="settings_pref_paired_punctuation">符号自动配对</string>
     <string name="settings_pref_gesture_hints">显示操作提示</string>
+    <string name="settings_pref_single_mode">全拼单字匹配模式</string>
+    <string name="settings_help_single_mode">三种匹配模式有什么区别？</string>
+    <string name="settings_help_single_mode_detail">仅影响 26 键全拼输入一个完整音节时的单字候选。以 ni 为例，精确匹配只列出读作 ni 的字，智能补全会把“年”“牛”等排在 ni 的同音字之后，自由补全沿用原来的综合排序。未输完的音节（如 nia）仍可补全。简拼词、连续拼音、九键和双拼不受影响。</string>
+    <string-array name="settings_pref_single_mode_options">
+        <item>精确匹配</item>
+        <item>智能补全</item>
+        <item>自由补全</item>
+    </string-array>
     <string name="settings_pref_pinyin_scheme">26键拼音方案</string>
     <string name="settings_pref_nine_key_swipe_numbers">9键上滑输入数字</string>
     <string name="settings_pref_nine_key_labels">9键键帽显示</string>

@@ -43,6 +43,12 @@ cap	zh-ext/category_common_three.txt	3800
 scale-prefix	zh-ext/category_common_four.txt	80
 cap	zh-ext/category_common_four.txt	3800
 
+# Result complements use zhao. Correct readings live in zh/life_chat_hot.txt.
+exclude	zh/life_common_3char.txt	睡不着
+exclude	zh/life_common_3char.txt	用不着
+exclude	zh/life_common_3char.txt	找不着
+exclude	zh/life_common_3char.txt	够不着
+
 # Per-word guards for rare/outlier entries.
 cap-word	zh-ext/animals.txt	蚿	900
 cap-word	zh-ext/animals.txt	蛴螬	1200

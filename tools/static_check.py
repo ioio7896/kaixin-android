@@ -162,15 +162,9 @@ def main():
         ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
     for path in xml_files:
         ET.parse(path)
-    # Every Java native declaration must have a matching Rust or C++ JNI export and vice versa.
+    import engine_contract
+    declared = engine_contract.check()
     java_root = root / "app/src/main/java/com/example/offlineime"
-    java_bridge = (java_root / "NativeEngine.java").read_text(encoding="utf-8")
-    rust_bridge = (root / "engine/src/jni_api.rs").read_text(encoding="utf-8")
-    declared = set(re.findall(r"static native [\w\[\]]+ (\w+)\(", java_bridge))
-    exported = set(re.findall(r"Java_com_example_offlineime_NativeEngine_(\w+)\(", rust_bridge))
-    if declared != exported:
-        raise ValueError(f"JNI mismatch: java-only={sorted(declared - exported)} rust-only={sorted(exported - declared)}")
-
     cpp_sources = "\n".join(
         p.read_text(encoding="utf-8")
         for p in sorted((root / "app/src/main/cpp/handwriting").glob("*.cpp"))
@@ -202,6 +196,7 @@ def main():
         "stroke/sequence-characters.txt", "stroke/ranking-simplified.txt", "stroke/ranking-traditional.txt",
         "language-model/collocations.tsv", "lexicon-corrections/rules.tsv",
         "lexicon-corrections/idioms.txt", "lexicon-corrections/organizations.txt",
+        "lexicon-corrections/conversation.tsv",
     ]
     leaked_assets = [rel for rel in forbidden_assets if (assets_root / rel).exists()]
     if leaked_assets:

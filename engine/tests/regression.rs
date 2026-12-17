@@ -247,17 +247,22 @@ fn single_syllable_query_never_evicts_low_frequency_exact_chars_under_limit() {
     let engine = Engine::new(Backing::Owned(fs::read(output).unwrap())).unwrap();
 
     // Limit = 16 is much smaller than total candidates (~50), but larger than exact_chars (10).
-    let found = engine.query(&Request {
-        mode: MODE_PINYIN,
-        raw: "xi",
-        parts: None,
-        prev2: "",
-        prev: "",
-        flags: F_FULL | F_SHORT,
-        limit: 16,
-        touch_corrections: &[],
-        creation_strokes: "",
+    use kaixin_engine::engine::{F_SINGLE_FREE, F_SINGLE_SMART};
+    let query = |policy, limit| engine.query(&Request {
+        mode: MODE_PINYIN, raw: "xi", parts: None, prev2: "", prev: "",
+        flags: F_FULL | F_SHORT | policy, limit, touch_corrections: &[], creation_strokes: "",
     });
+    // Reuse one engine and raw key to exercise the policy boundary in the query cache.
+    let exact = query(0, 16);
+    assert_eq!(exact.len(), exact_chars.len());
+    assert!(exact.iter().all(|row| row.reading == "xi" && row.consumed == 2));
+    let smart = query(F_SINGLE_SMART, 16);
+    assert_eq!(smart.len(), 16);
+    assert!(smart[..10].iter().all(|row| row.reading == "xi"));
+    assert!(smart[10..].iter().all(|row| row.reading != "xi"));
+    let found = query(F_SINGLE_FREE, 16);
+    assert!(found[..10].iter().any(|row| row.reading != "xi"));
+    assert_eq!(query(0, 16).len(), exact_chars.len());
     assert_eq!(found.len(), 16);
     for ch in exact_chars {
         let s = ch.to_string();
@@ -331,4 +336,60 @@ fn short_words_share_the_strip_with_exact_characters_and_learn_per_keyboard() {
     assert_eq!(restored.shortcut_bonus("#26:sj", "世界", u64::MAX), 0);
     assert!(engine.user_mut().forget("世界"));
     assert_eq!(first(MODE_PINYIN, "sj"), "手机");
+}
+
+#[test]
+fn conversation_ranking_preserves_readings_context_and_complete_paths() {
+    use kaixin_engine::engine::{F_BASIC_CONTEXT, F_SENTENCE, MODE_NINE, TIER_COMPOSED};
+    let fixture = Fixture::new();
+    for folder in ["lexicon/zh", "lexicon/zh-ext"] {
+        fs::create_dir_all(fixture.0.join(folder)).unwrap();
+    }
+    for file in [
+        "lexicon/en/kaixin_common_english.txt",
+        "lexicon/en/kaixin_mixed_100.txt",
+        "data_sources/lexicon-corrections/rules.tsv",
+        "data_sources/lexicon-corrections/idioms.txt",
+        "data_sources/lexicon-corrections/organizations.txt",
+    ] {
+        fixture.write(file, "");
+    }
+    fixture.write("lexicon/core/words.txt", concat!(
+        "这些\tzhe xie\t9977\n谢谢\txie xie\t9345\n",
+        "回复\thui fu\t9460\n恢复\thui fu\t9133\n",
+        "信息\txin xi\t9000\n系统\txi tong\t9500\n",
+    ));
+    fixture.write("data_sources/desktop_single_char_readings.txt",
+        "时\tshi\t9939\n是\tshi\t9999\n由\tyao\t9920\n由\tyou\t9920\n要\tyao\t9970\n");
+    fixture.write("data_sources/lexicon-corrections/conversation.tsv", "由\tyao\t200\n");
+    fixture.write("data_sources/language-model/collocations.tsv", "系统\t恢复\t130\n");
+    let output = fixture.0.join("conversation.dict");
+    compile::build(&fixture.0, &output, None).unwrap();
+    let engine = Engine::new(Backing::Owned(fs::read(output).unwrap())).unwrap();
+    let query = |mode, raw, flags, limit| engine.query(&Request {
+        mode, raw, parts: None, prev2: "", prev: "", flags, limit,
+        touch_corrections: &[], creation_strokes: "",
+    });
+    for (mode, raw, first) in [
+        (MODE_PINYIN, "shi", "是"), (MODE_NINE, "744", "是"),
+        (MODE_PINYIN, "you", "由"), (MODE_NINE, "943943", "谢谢"),
+    ] {
+        for limit in [1, 24, 72, 256] {
+            assert_eq!(query(mode, raw, F_FULL, limit)[0].word, first);
+        }
+    }
+    let yao = query(MODE_PINYIN, "yao", F_FULL, 24);
+    assert_eq!(yao[0].word, "要");
+    assert!(yao.iter().any(|c| c.word == "由"));
+    let flags = F_FULL | F_SENTENCE;
+    let sentence = query(MODE_PINYIN, "huifuxinxi", flags, 24);
+    let paths: Vec<_> = sentence.iter().filter(|c| c.tier == TIER_COMPOSED).collect();
+    assert_eq!(paths.len(), 2);
+    assert_eq!(paths[0].word, "回复信息");
+    assert_eq!(paths[1].word, "恢复信息");
+    assert!(paths.iter().all(|c| c.consumed == "huifuxinxi".len() && c.word == c.segments.concat()
+        && c.reading == "hui fu xin xi"));
+    assert_eq!(query(MODE_PINYIN, "xitonghuifu", flags, 24)[0].word, "系统回复");
+    assert_eq!(query(MODE_PINYIN, "xitonghuifu", flags | F_BASIC_CONTEXT, 72)[0].word, "系统恢复");
+    assert!(query(MODE_PINYIN, "huifuxinxi", F_FULL, 72).iter().all(|c| c.tier != TIER_COMPOSED));
 }
