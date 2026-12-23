@@ -18,18 +18,22 @@ internal class CandidateLookup(
     @JvmField val creating: Boolean,
     @JvmField val unavailable: Boolean,
     @JvmField val nativeTraditional: Boolean,
-    @JvmField val touches: IntArray?
+    @JvmField val touches: IntArray?,
+    val doubleSearch: DoubleSearch? = null
 ) {
     /** Fetch the current block list after the native call in case it changed during a query. */
     fun search(dictionary: PinyinDictionary, creationStrokes: String, limit: Int, traditional: Boolean,
                blockedWords: Supplier<Set<String>>): LookupResult {
-        if (unavailable || mode == Mode.SYMBOLS) return LookupResult(emptyList(), false)
-        val result = if (mode == Mode.STROKE) {
+        if ((unavailable && doubleSearch == null) || mode == Mode.SYMBOLS) return LookupResult(emptyList(), false)
+        val primary = if (unavailable) LookupResult(emptyList(), false) else if (mode == Mode.STROKE) {
             LookupResult(StrokeInputDictionary.suggest(raw, traditional, limit), false)
         } else {
             dictionary.lookup(mode, raw, constraint, previous2, previous, flags, limit, touches,
                 if (creating) creationStrokes else "")
         }
+        val result = doubleSearch?.augment(raw, primary, limit) { alternative ->
+            dictionary.lookup(mode, raw, alternative, previous2, previous, flags, minOf(12,limit), null, "")
+        } ?: primary
         val visible = CandidatePresentation.visible(result.entries, blockedWords.get(), !creating && mode == Mode.NINE)
         return if (visible === result.entries) result else LookupResult(visible, result.mayHaveMore)
     }

@@ -60,21 +60,41 @@ internal class FloatingDrag(private val control: Control, private val threshold:
             val resize = control == Control.RESIZE
             val threshold = ((if (resize) 8 else 6) * view.resources.displayMetrics.density).roundToInt()
             val drag = FloatingDrag(control, threshold)
+            // Rebuilding the IME for every resize delta detaches the active touch target.
+            var widthDelta = 0f
+            var heightDelta = 0f
             view.setOnTouchListener { v, event ->
                 if (control == Control.TOOLBAR && !KeyboardPlacement.floating(service, settings)) {
                     return@setOnTouchListener false
                 }
+                if (KeyboardPlacement.pad(service) && settings.getBoolean("pad_lock",false)) {
+                    if (event.actionMasked==MotionEvent.ACTION_UP) v.performClick()
+                    return@setOnTouchListener true
+                }
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> drag.start(event.rawX, event.rawY)
+                    MotionEvent.ACTION_DOWN -> {
+                        widthDelta=0f
+                        heightDelta=0f
+                        drag.start(event.rawX,event.rawY)
+                    }
                     MotionEvent.ACTION_MOVE -> if (drag.move(event.rawX, event.rawY)) {
-                        if (resize) service.resizeFloatingKeyboard(drag.dx, drag.dy)
+                        if (resize) {
+                            widthDelta+=drag.dx
+                            heightDelta+=drag.dy
+                            service.previewResize(widthDelta,heightDelta)
+                        }
                         else service.moveFloatingKeyboard(drag.dx, drag.dy)
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if(resize)service.previewResize(0f,0f)
                         when (val end = drag.finish(event.rawY, event.actionMasked == MotionEvent.ACTION_CANCEL)) {
                             Finish.NONE -> Unit
                             Finish.CLICK -> v.performClick()
-                            Finish.SAVE, Finish.SAVE_DOWN -> service.finishFloatingDrag(resize, end == Finish.SAVE_DOWN)
+                            Finish.SAVE, Finish.SAVE_DOWN -> {
+                                if(resize && event.actionMasked==MotionEvent.ACTION_UP)
+                                    service.resizeFloatingKeyboard(widthDelta,heightDelta)
+                                service.finishFloatingDrag(resize, end == Finish.SAVE_DOWN)
+                            }
                         }
                     }
                 }

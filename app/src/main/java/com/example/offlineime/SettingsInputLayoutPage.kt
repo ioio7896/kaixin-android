@@ -24,14 +24,6 @@ internal class SettingsInputLayoutPage(private val host: SettingsActivity) {
         )
         host.rows.addSegmentedChoice(
             content,
-            host.getString(R.string.settings_pref_default_layout),
-            "default_layout",
-            host.resources.getStringArray(R.array.settings_pref_default_layout_options),
-            arrayOf<String>("qwerty", "nine"),
-            "qwerty",
-        )
-        host.rows.addSegmentedChoice(
-            content,
             host.getString(R.string.settings_pref_layout_memory_mode),
             KeyboardLayoutPolicy.PREF_LAYOUT_MEMORY_MODE,
             host.resources.getStringArray(R.array.settings_pref_layout_memory_mode_options),
@@ -83,6 +75,10 @@ internal class SettingsInputLayoutPage(private val host: SettingsActivity) {
             arrayOf<String>("full", "xiaohe"),
             "full",
         )
+        content.addView(android.widget.Button(host).apply {
+            text = "双拼设置与练习"
+            setOnClickListener { DoubleSettings(host).show() }
+        })
         host.rows.addChoice(
             content,
             host.getString(R.string.settings_pref_single_mode),
@@ -342,7 +338,7 @@ internal class SettingsInputLayoutPage(private val host: SettingsActivity) {
             content,
             host.getString(R.string.settings_pref_hw_keyboard_hide_soft),
             KeyboardPlacement.PREF_HARDWARE_COMPACT,
-            false,
+            KeyboardPlacement.pad(host),
         )
         host.rows.addSwitch(
             content,
@@ -374,18 +370,23 @@ internal class SettingsInputLayoutPage(private val host: SettingsActivity) {
     }
 
     fun buildLayoutSection(content: LinearLayout) {
+        host.addSubheading(content,"基础布局")
+        host.rows.addChoice(content, "英文布局", "key_english_layout", arrayOf("QWERTY","QWERTZ"),arrayOf("qwerty","qwertz"),"qwerty")
+        host.rows.addSegmentedChoice(
+            content,
+            host.getString(R.string.settings_pref_default_layout),
+            "default_layout",
+            host.resources.getStringArray(R.array.settings_pref_default_layout_options),
+            arrayOf<String>("qwerty", "nine"),
+            "qwerty",
+        )
+
+        SettingsAppearancePage(host).buildPlacement(content)
         host.addSubheading(content, host.getString(R.string.settings_layout_display))
         host.rows.addSwitch(
             content,
             host.getString(R.string.settings_pref_toolbar),
             "toolbar",
-            true,
-        )
-        host.rows.addSwitch(
-            content,
-            host.getString(R.string.settings_pref_key_preview),
-            host.getString(R.string.settings_pref_key_preview_detail),
-            "key_preview",
             true,
         )
         host.rows.addSwitch(

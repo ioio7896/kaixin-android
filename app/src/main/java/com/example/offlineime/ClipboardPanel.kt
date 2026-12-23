@@ -285,7 +285,7 @@ internal class ClipboardPanel : LinearLayout {
         val historyList = android.widget.ListView(getContext()).also { this.historyList = it }
         historyList.setDivider(null)
         historyList.setPadding(dp(6), dp(2), dp(6), dp(4))
-        val columns: Int = (if (twoCol) 2 else 1)
+        val columns = if (twoCol) gridColumns() else 1
         historyList.setAdapter(
             object : android.widget.BaseAdapter() {
                 override fun getCount(): Int = (values.size + columns - 1) / columns
@@ -317,9 +317,9 @@ internal class ClipboardPanel : LinearLayout {
                         val params = LayoutParams(0, -2, 1f)
                         if (twoCol)
                             params.setMargins(
-                                (if (col == 1) dp(3) else 0),
+                                (if (col > 0) dp(3) else 0),
                                 0,
-                                (if (col == 0) dp(3) else 0),
+                                (if (col < columns - 1) dp(3) else 0),
                                 0,
                             )
                         pair.addView(cell, params)
@@ -372,22 +372,17 @@ internal class ClipboardPanel : LinearLayout {
             if (!twoCol) {
                 for (phrase in phrases) addQuickPhraseRow(list, phrase, false)
             } else {
-                for (i in phrases.indices step 2) {
-                    val pair = LinearLayout(getContext())
-                    pair.setOrientation(HORIZONTAL)
-                    val left = LinearLayout(getContext())
-                    left.setOrientation(VERTICAL)
-                    addQuickPhraseRow(left, phrases[i], true)
-                    val lpLeft = LayoutParams(0, -2, 1f)
-                    lpLeft.setMargins(0, 0, dp(3), 0)
-                    pair.addView(left, lpLeft)
-                    val right = LinearLayout(getContext())
-                    right.setOrientation(VERTICAL)
-                    if (i + 1 < phrases.size) addQuickPhraseRow(right, phrases[i + 1], true)
-                    val lpRight = LayoutParams(0, -2, 1f)
-                    lpRight.setMargins(dp(3), 0, 0, 0)
-                    pair.addView(right, lpRight)
-                    list.addView(pair, LayoutParams(-1, -2))
+                val columns = gridColumns()
+                for (i in phrases.indices step columns) {
+                    val row = LinearLayout(context)
+                    row.isBaselineAligned = false
+                    repeat(columns) { col ->
+                        val cell = LinearLayout(context)
+                        cell.orientation = VERTICAL
+                        if (i + col < phrases.size) addQuickPhraseRow(cell, phrases[i + col], true)
+                        row.addView(cell, LayoutParams(0,-2,1f).apply { setMargins(dp(3),0,dp(3),0) })
+                    }
+                    list.addView(row, LayoutParams(-1,-2))
                 }
             }
         }
@@ -398,6 +393,13 @@ internal class ClipboardPanel : LinearLayout {
             val restoreY: Int = savedScrollY
             scroll.post({ scroll.scrollTo(0, restoreY) })
         }
+    }
+
+    private fun gridColumns(): Int {
+        val width = KeyboardPlacement.width(context, renderSettings)
+        val requested = SettingsRepository.integer(renderSettings,"pad_columns",0)
+        return if (requested < 2 || width < 600) PadRules.columns(width)
+            else minOf(requested, PadRules.columns(width))
     }
 
     private fun canTwoColumn(): Boolean =
@@ -450,7 +452,7 @@ internal class ClipboardPanel : LinearLayout {
 
     private fun addColumnToggle(row: LinearLayout, twoCol: Boolean, rerender: Runnable) {
         val toggle = TextView(getContext())
-        toggle.setText((if (twoCol) "单列" else "双列"))
+        toggle.setText((if (twoCol) "单列" else "网格"))
         toggle.setTextSize(11f)
         toggle.setTextColor(
             (if (twoCol) theme.accent else blendColor(theme.text, theme.background, 0.2f))
@@ -459,7 +461,7 @@ internal class ClipboardPanel : LinearLayout {
         toggle.setSingleLine(true)
         toggle.setPadding(dp(5), 0, dp(5), 0)
         toggle.setBackground(panelButtonBackground(twoCol))
-        toggle.setContentDescription((if (twoCol) "切换为单列列表" else "切换为双列网格"))
+        toggle.setContentDescription((if (twoCol) "切换为单列列表" else "切换为多列网格"))
         toggle.setOnClickListener({ v ->
             renderSettings.edit().putBoolean("clipboard_two_column", !twoCol).apply()
             rerender.run()

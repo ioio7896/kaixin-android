@@ -29,7 +29,7 @@ internal class KeyButton(
     private val optical = isOpticalPunctuation(label)
     private val density = resources.displayMetrics.density
     private val stacked = label.indexOf('\n') in 1 until label.lastIndex
-    private val secondary = if (stacked) label.substringBefore('\n') else ""
+    private var secondary = if (stacked) label.substringBefore('\n') else ""
     private var main = if (stacked) label.substringAfter('\n') else label
     private var secondaryVisible = true
     private var displayedLetter: Char? = null
@@ -54,7 +54,7 @@ internal class KeyButton(
         includeFontPadding = false
         typeface = palette.keyTypeface()
         textSize = when {
-            spaceKey -> 13f
+            spaceKey -> if (palette.tablet) 15f else 13f
             '\n' in label -> palette.font
             ' ' in label || label.length > 1 -> maxOf(11f, palette.font - 5f)
             else -> palette.font
@@ -129,6 +129,13 @@ internal class KeyButton(
     }
 
     fun setTrackpadActions(move: IntConsumer, selection: Runnable) {
+        if (palette.tablet && SettingsRepository.preferences(context).getBoolean("pad_trackpad",true)) {
+            gestures.sensitivity=SettingsRepository.integer(SettingsRepository.preferences(context),"pad_step",12).coerceIn(6,24)
+            gestures.trackpadVertical = IntConsumer { rows ->
+                val service=context as? OfflineImeService
+                repeat(kotlin.math.abs(rows)){service?.onKey(if(rows>0)"↓" else "↑")}
+            }
+        }
         gestures.trackpadMove = move
         gestures.trackpadSelection = selection
         accessibilityDelegate = object : AccessibilityDelegate() {
@@ -149,7 +156,7 @@ internal class KeyButton(
                 return true
             }
         }
-        contentDescription = description() + "，左右滑动移动光标，上滑或双指切换选择模式"
+        contentDescription = description() + if(gestures.trackpadVertical!=null)"，四向滑动移动光标，双指切换选择" else "，左右滑动移动光标，上滑或双指切换选择模式"
     }
 
     fun setActionIcon(resource: Int, description: String?) {
@@ -163,6 +170,14 @@ internal class KeyButton(
         if (caption == face.caption) return
         face.caption = caption
         contentDescription = caption
+        invalidate()
+    }
+
+    fun setDoubleHint(value: String, dim: Boolean) {
+        alpha = if (dim) 0.48f else 1f
+        if (secondary == value) return
+        secondary = value
+        contentDescription = "$value $main".trim()
         invalidate()
     }
 
@@ -248,7 +263,7 @@ internal class KeyButton(
         face.invalidate()
         if (w <= 0 || label.isEmpty() || face.hasIcon || optical || stacked || swipeHint.isNotEmpty()) return
         val target = when {
-            spaceKey -> 13f
+            spaceKey -> if (palette.tablet) 15f else 13f
             ' ' in label || label.length > 1 -> maxOf(11f, palette.font - 5)
             else -> palette.font
         }
@@ -263,10 +278,10 @@ internal class KeyButton(
             scaleX = 1f
             scaleY = 1f
         } else if (pressed) {
-            scaleX = .975f
-            scaleY = .975f
+            scaleX = 1f - .025f * palette.motion
+            scaleY = 1f - .025f * palette.motion
         } else {
-            animate().scaleX(1f).scaleY(1f).setDuration(45).setInterpolator(releaseCurve).withEndAction(null).start()
+            animate().scaleX(1f).scaleY(1f).setDuration((95 * palette.motion).toLong()).setInterpolator(releaseCurve).withEndAction(null).start()
         }
     }
 

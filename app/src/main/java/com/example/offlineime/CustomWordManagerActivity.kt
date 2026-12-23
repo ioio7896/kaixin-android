@@ -2,7 +2,6 @@ package com.example.offlineime
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.Intent
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
@@ -10,17 +9,10 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.*
-import java.io.ByteArrayOutputStream
-import java.nio.charset.StandardCharsets
 import java.util.*
 
-/** Searchable local dictionary with independent reading, alias, pin and backup controls. */
+/** Searchable local dictionary with independent reading, alias, pin controls. */
 internal class CustomWordManagerActivity : Activity() {
-    companion object {
-        private const val EXPORT: Int = 31
-        private const val IMPORT: Int = 32
-    }
-
     private lateinit var palette: UiTokens.Palette
     private lateinit var search: EditText
     private lateinit var rows: LinearLayout
@@ -36,7 +28,6 @@ internal class CustomWordManagerActivity : Activity() {
     private var busy: Boolean = false
     private var initialAction: Boolean = false
     private var lastChange: CustomWordStore.Change? = null
-    private var exportData: String? = null
     private val handler: android.os.Handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val expireUndo: Runnable = Runnable {
         lastChange = null
@@ -67,7 +58,6 @@ internal class CustomWordManagerActivity : Activity() {
         val actions = LinearLayout(this)
         actions.setOrientation(LinearLayout.HORIZONTAL)
         button(actions, "添加词", { editWord("", "") })
-        button(actions, "备份", this::backupMenu)
         button(actions, "清理", this::clearMenu)
         button(actions, "返回", this::finish)
         page.addView(actions)
@@ -151,7 +141,6 @@ internal class CustomWordManagerActivity : Activity() {
                             val word: String? = getIntent().getStringExtra("word")
                             if (word != null) editWord(word, getIntent().getStringExtra("reading"))
                             else if (getIntent().getBooleanExtra("add", false)) editWord("", "")
-                            else if (getIntent().getBooleanExtra("backup", false)) backupMenu()
                         }
                     }
                 )
@@ -530,240 +519,6 @@ internal class CustomWordManagerActivity : Activity() {
             .show()
     }
 
-    private fun backupMenu() {
-        if (busy) return
-        AlertDialog.Builder(this)
-            .setTitle("词库导入与备份")
-            .setItems(
-                arrayOf<String>("导出自定义词库 JSON", "创建口令加密备份", "导入词库或加密备份"),
-                { d, which ->
-                    if (which == 2) {
-                        startActivityForResult(
-                            Intent(Intent.ACTION_OPEN_DOCUMENT)
-                                .setType("*/*")
-                                .addCategory(Intent.CATEGORY_OPENABLE),
-                            IMPORT,
-                        )
-                    } else if (which == 1)
-                        passwordDialog("设置备份口令", { password -> prepareExport(password) })
-                    else prepareExport(null)
-                },
-            )
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun interface PasswordAction {
-        fun run(password: CharArray)
-    }
-
-    private fun passwordDialog(title: String, action: PasswordAction) {
-        val field: EditText = input("口令，至少 8 个字符", "")
-        field.setInputType((InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD))
-        val dialog: AlertDialog =
-            AlertDialog.Builder(this)
-                .setTitle(title)
-                .setView(field)
-                .setPositiveButton("确定", null)
-                .setNegativeButton("取消", null)
-                .create()
-        RoundedCardPopup.showDialog(dialog)
-        dialog
-            .getButton(AlertDialog.BUTTON_POSITIVE)
-            .setOnClickListener(
-                validatePassword@{ v ->
-                    if (field.length() < 8) {
-                        field.setError("口令至少 8 个字符")
-                        return@validatePassword
-                    }
-                    val password: CharArray = field.getText().toString().toCharArray()
-                    field.setText("")
-                    dialog.dismiss()
-                    action.run(password)
-                }
-            )
-    }
-
-    private fun prepareExport(password: CharArray?) {
-        if (busy) {
-            if (password != null) password.fill('\u0000')
-            return
-        }
-        busy = true
-        CustomWordStore.IO.execute({
-            try {
-                val json: String = CustomWordStore.exportJson(getApplicationContext())
-                exportData = (if (password == null) json else WordBackup.encrypt(json, password))
-                postUi({
-                    busy = false
-                    startActivityForResult(
-                        Intent(Intent.ACTION_CREATE_DOCUMENT)
-                            .setType("application/json")
-                            .addCategory(Intent.CATEGORY_OPENABLE)
-                            .putExtra(
-                                Intent.EXTRA_TITLE,
-                                (if (password == null) "开心输入法-自定义词库.json" else "开心输入法-加密词库.json"),
-                            ),
-                        EXPORT,
-                    )
-                })
-            } catch (error: Exception) {
-                postUi({
-                    busy = false
-                    toast("备份失败，词库原数据已保留")
-                })
-            } finally {
-                if (password != null) password.fill('\u0000')
-            }
-        })
-    }
-
-    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
-        super.onActivityResult(request, result, data)
-        if (result != RESULT_OK || data == null || data.getData() == null) {
-            exportData = null
-            return
-        }
-        val uri = data.data ?: return
-        if (request == EXPORT) {
-            val payload: String? = exportData
-            exportData = null
-            if (payload == null) {
-                toast("备份会话已结束，请重新导出")
-                return
-            }
-            runOperation(
-                writeBackup@{
-                    getContentResolver().openOutputStream(uri, "wt").use { stream ->
-                        if (stream == null) throw IllegalStateException("无法打开保存位置")
-                        stream.write(payload.toByteArray(StandardCharsets.UTF_8))
-                    }
-                    return@writeBackup "词库备份已保存"
-                }
-            )
-        } else if (request == IMPORT) {
-            if (getSharedPreferences("settings", MODE_PRIVATE).getBoolean("privacy_mode", false)) {
-                toast("隐私模式下不导入词语")
-                return
-            }
-            if (busy) return
-            busy = true
-            CustomWordStore.IO.execute({
-                try {
-                    getContentResolver().openInputStream(uri).use { stream ->
-                        ByteArrayOutputStream().use { output ->
-                            if (stream == null) throw IllegalStateException("无法读取文件")
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                val count = stream.read(buffer)
-                                if (count == -1) break
-                                if (output.size() + count > 8 * 1024 * 1024)
-                                    throw IllegalArgumentException("词库文件不能超过 8 MB")
-                                output.write(buffer, 0, count)
-                            }
-                            val json: String = output.toString(StandardCharsets.UTF_8.name())
-                            postUi({
-                                busy = false
-                                if (WordBackup.encrypted(json))
-                                    passwordDialog(
-                                        "输入备份口令",
-                                        { password -> previewImport(json, password) },
-                                    )
-                                else previewImport(json, null)
-                            })
-                        }
-                    }
-                } catch (error: Exception) {
-                    postUi({
-                        busy = false
-                        toast("无法读取词库文件")
-                    })
-                }
-            })
-        }
-    }
-
-    private fun previewImport(json: String, password: CharArray?) {
-        if (busy) {
-            if (password != null) password.fill('\u0000')
-            return
-        }
-        busy = true
-        CustomWordStore.IO.execute({
-            try {
-                val words: List<CustomWordStore.Word> =
-                    CustomWordStore.previewImport(
-                        (if (password == null) json else WordBackup.decrypt(json, password))
-                    )
-                val names: LinkedHashSet<String> = LinkedHashSet()
-                for (word in words) names.add(word.text)
-                var duplicates: Int = 0
-                for (name in names) if (custom.containsKey(name)) duplicates++
-                val overlap: Int = duplicates
-                val preview: List<String> = ArrayList(names)
-                val details: String =
-                    "包含 " +
-                        names.size +
-                        " 个词，其中 " +
-                        overlap +
-                        " 个词已存在；新增 " +
-                        (names.size - overlap) +
-                        " 个。可合并读音和别名，或覆盖同名词；其他词保持不变。\n\n" +
-                        preview.subList(0, Math.min(12, preview.size)).joinToString("、")
-                postUi({
-                    busy = false
-                    AlertDialog.Builder(this)
-                        .setTitle("导入预览")
-                        .setMessage(details)
-                        .setPositiveButton(
-                            "合并导入",
-                            { d, which ->
-                                runOperation(
-                                    replaceWords@{
-                                        if (
-                                            !CustomWordStore.importWords(
-                                                getApplicationContext(),
-                                                words,
-                                            )
-                                        )
-                                            throw IllegalStateException("导入失败，原词库已保留")
-                                        return@replaceWords "已导入 " + names.size + " 个词"
-                                    }
-                                )
-                            },
-                        )
-                        .setNeutralButton(
-                            "覆盖同名词",
-                            { d, which ->
-                                runOperation(
-                                    mergeWords@{
-                                        if (
-                                            !CustomWordStore.importWords(
-                                                getApplicationContext(),
-                                                words,
-                                                true,
-                                            )
-                                        )
-                                            throw IllegalStateException("导入失败，原词库已保留")
-                                        return@mergeWords "已导入 " + names.size + " 个词（覆盖同名词）"
-                                    }
-                                )
-                            },
-                        )
-                        .setNegativeButton("取消", null)
-                        .show()
-                })
-            } catch (error: Exception) {
-                postUi({
-                    busy = false
-                    toast((if (password == null) "词库格式不正确，未导入" else "口令错误或备份文件损坏，未导入"))
-                })
-            } finally {
-                if (password != null) password.fill('\u0000')
-            }
-        })
-    }
-
     private fun label(text: String, size: Int): TextView {
         val view = TextView(this)
         view.setText(text)
@@ -832,7 +587,6 @@ internal class CustomWordManagerActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        exportData = null
         requestVersion++
         super.onDestroy()
     }

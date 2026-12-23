@@ -194,7 +194,7 @@ internal class VoicePanelView : LinearLayout {
         header.setOrientation(HORIZONTAL)
         header.setGravity(Gravity.CENTER_VERTICAL)
         waveformView = WaveformView(context)
-        waveformView.configure(theme.accent, blendColor(theme.text, theme.background, 0.65f))
+        waveformView.configure(if (theme.isDark) 0xffff8089.toInt() else 0xffc93649.toInt(), blendColor(theme.text, theme.background, 0.65f))
         val waveParams = LayoutParams(dp(40), dp(20))
         waveParams.rightMargin = dp(8)
         header.addView(waveformView, waveParams)

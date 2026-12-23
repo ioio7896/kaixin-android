@@ -770,7 +770,7 @@ internal class WordCreationController {
         for (token in reading.split(Regex("[ ']+"))) {
             val encoded: String =
                 (if (target == OfflineImeService.Mode.NINE) PinyinDictionary.toT9(token)
-                else (if (shuangpinMode) ShuangpinInput.encode(token) else token))
+                else (if (shuangpinMode) host.composing().shuangpin.encode(token) else token))
             if (encoded.isEmpty()) return ""
             values.add(encoded)
         }
@@ -1073,7 +1073,7 @@ internal class WordCreationController {
                                                 PinyinDictionary.toT9(reading)
                                             else
                                                 (if (host.isShuangpin())
-                                                    ShuangpinInput.encode(reading)
+                                                    composing.shuangpin.encode(reading)
                                                 else reading))
                                         if (!encoded.startsWith(raw.replace("'", ""))) {
                                             host.toast("这个读音与当前编码不匹配，请先修改拼音")

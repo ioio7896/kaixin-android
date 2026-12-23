@@ -8,21 +8,21 @@
     <string name="settings_skin_ios">iOS 分组</string>
     <string name="settings_skin_default">默认</string>
     <string name="settings_app_title">开心输入法</string>
-    <string name="settings_keyboard_group">键盘设置</string>
-    <string name="settings_data_group">数据与应用</string>
+    <string name="settings_keyboard_group">键盘与输入</string>
+    <string name="settings_data_group">词库与工具</string>
     <string name="settings_back">返回</string>
     <string name="settings_offline">完全离线</string>
     <string name="settings_local_storage">输入内容保存在本机</string>
     <string name="settings_setup">启用输入法</string>
     <string name="settings_setup_entry">输入法设置向导</string>
-    <string name="settings_appearance">外观反馈</string>
-    <string name="settings_appearance_summary">皮肤、声音与键盘尺寸</string>
+    <string name="settings_appearance">键盘外观</string>
+    <string name="settings_appearance_summary">主题、键帽、背景与字体</string>
     <string name="settings_candidate">候选显示</string>
     <string name="settings_candidate_summary">候选栏与展开候选页的字体和排版</string>
     <string name="settings_input">输入体验</string>
     <string name="settings_input_summary">拼音、纠错与候选词</string>
     <string name="settings_layout">键盘布局</string>
-    <string name="settings_layout_summary">工具栏与显示选项</string>
+    <string name="settings_layout_summary">键盘尺寸、特殊布局与工具栏</string>
     <string name="settings_dictionary">词库管理</string>
     <string name="settings_dictionary_summary">自定义词与学习记录</string>
     <string name="settings_privacy">隐私安全</string>
@@ -237,7 +237,7 @@
     <string name="settings_clipboard_description">记录说明</string>
     <string name="settings_about_version">版本信息</string>
     <string name="settings_help_clipboard_history">打开面板可读取当前文字，默认开启后台自动记录。</string>
-    <string name="settings_help_clipboard_history_detail">开启剪贴板历史后，打开面板时会尝试保存当前文本。默认开启后台自动记录，本输入法作为默认输入法且服务运行时，也可记录新复制的纯文本，键盘隐藏时仍可能记录。隐私模式、密码输入和系统敏感标记会阻止保存。单条最多 32768 个 UTF-16 单元、96 KB；固定最多 100 条，总计 5 MB。\n\n快捷短语独立加密保存，不受剪贴板历史开关或清空操作影响。剪贴板页面支持固定分组、搜索、批量选择和删除。清空历史后可在键盘上撤销 10 秒。</string>
+    <string name="settings_help_clipboard_history_detail">开启剪贴板历史后，打开面板时会尝试保存当前文本。默认开启后台自动记录，本输入法作为默认输入法且服务运行时，也可记录新复制的纯文本，键盘隐藏时仍可能记录。一次复制多条纯文本时，会逐条过滤并去重保存。隐私模式、密码输入和系统敏感标记会阻止保存。单条最多 32768 个 UTF-16 单元、96 KB；固定最多 100 条，总计 5 MB。\n\n快捷短语独立加密保存，不受剪贴板历史开关或清空操作影响。剪贴板页面支持固定分组、搜索、批量选择和删除。清空历史后可在键盘上撤销 10 秒。</string>
     <string name="voice_permission_explanation">使用语音输入时，开心输入法需要麦克风获取声音并在本机转成文字。原始录音不保存、不上传。暂不开启仍可用键盘打字。</string>
     <string name="voice_permission_continue">继续申请权限</string>
     <string-array name="settings_pref_output_script_options">
@@ -255,7 +255,7 @@
     </string-array>
     <string-array name="settings_pref_pinyin_scheme_options">
         <item>全拼 / 简拼</item>
-        <item>小鹤双拼</item>
+        <item>双拼</item>
     </string-array>
     <string-array name="settings_pref_nine_key_labels_options">
         <item>字母和数字</item>
@@ -289,9 +289,13 @@
         <item>深色</item>
     </string-array>
     <string-array name="settings_pref_key_style_options">
-        <item>立体键帽</item>
-        <item>柔和扁平</item>
-        <item>无边框极简</item>
+        <item>微悬浮</item>
+        <item>柔和平面</item>
+        <item>圆润陶瓷</item>
+        <item>通透玻璃</item>
+        <item>经典立体</item>
+        <item>极简无界</item>
+        <item>方圆机械</item>
     </string-array>
     <string-array name="settings_pref_key_weight_options">
         <item>常规</item>
@@ -304,13 +308,11 @@
         <item>右侧</item>
     </string-array>
     <string-array name="settings_pref_haptic_strength_options">
-        <item>关闭</item>
         <item>轻</item>
         <item>标准</item>
         <item>强</item>
     </string-array>
     <string-array name="settings_pref_sound_volume_options">
-        <item>关闭</item>
         <item>低</item>
         <item>中</item>
         <item>高</item>
@@ -374,4 +376,16 @@
     <string name="voice_finish_and_action">上屏并%1$s</string>
     <string name="voice_placeholder_confirm">请说普通话，识别结果会显示在这里</string>
     <string name="voice_placeholder_segment">请说普通话，停顿后将自动分段上屏</string>
+    <string name="settings_feedback">声音与振动</string>
+    <string name="settings_feedback_summary">按键气泡、音效与振动强度</string>
+    <string name="clipboard_state_line">%1$s  ·  普通记录保留 %2$s  ·  最多 %3$s 条</string>
+    <string name="color_setting_line">%1$s　%2$s　›</string>
+    <string name="cap_style_sample">%1$sAa\n%2$s</string>
+    <string name="color_hex_error">请输入六位 HEX 颜色</string>
+    <string name="pad_title">平板专属</string>
+    <string name="pad_summary">横竖屏与分屏布局、双手输入、外接键盘</string>
+    <string name="pad_preview">实时预览</string>
+    <string name="pad_tip">点按预览中的按键试用按压效果</string>
+    <string name="double_practice_prompt">"请打出  %1$s     已完成 %2$d"</string>
+    <string name="double_practice_retry">正确按键为 %1$s，请再试一次</string>
 </resources>

@@ -25,10 +25,10 @@ import android.widget.TextView;
 final class SettingsUi {
     static final int PAGE_INSET = 16;
     static final int CARD_INSET = 16;
-    static final int CARD_RADIUS = 20;
+    static final int CARD_RADIUS = 16;
     static final int CONTROL_RADIUS = 14;
     static final int CAPSULE_RADIUS = 999;
-    static final int ROW_MIN_HEIGHT = 64;
+    static final int ROW_MIN_HEIGHT = 56;
 
     private SettingsUi() { }
 

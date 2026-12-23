@@ -157,6 +157,7 @@ impl Builder {
             self.alpha.push((code, word.to_string(), score, ALPHA_MIXED));
             return;
         }
+        let Some(reading) = crate::reviewed::reading(word, reading) else { return };
         let syllables: Vec<&str> = reading.split_whitespace().map(canonical_syllable).collect();
         let valid = !syllables.is_empty()
             && syllables.len() <= MAX_WORD_SYLLABLES

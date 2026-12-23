@@ -77,7 +77,7 @@ internal class ShuangpinInput {
         sync(input)
         cached?.let { return it }
         val spans = IntArray(if (input.length <= EngineContract.SHUANGPIN_DISPLAY_KEYS) input.length * 2 else 0)
-        val rows = NativeEngine.decodeShuangpin(input, signature(input), spans).orEmpty()
+        val rows = NativeEngine.decodeShuangpin(layout.translate(input, true), signature(input), spans).orEmpty()
         val paths = if (rows.size in 2..(EngineContract.SHUANGPIN_DISPLAY_PATHS + 1)) {
             rows.drop(1).map(::Path).filter { path ->
                 path.readings.size <= spans.size / 2 && path.readings.indices.all { index ->
@@ -106,7 +106,39 @@ internal class ShuangpinInput {
     }
 
     companion object {
-        @JvmStatic fun encode(syllable: String) = NativeEngine.encodeShuangpin(syllable).orEmpty()
-        @JvmStatic fun choices(entered: String) = NativeEngine.shuangpinChoices(entered).orEmpty().asList()
+        fun encode(s: String) = DoubleLayout.xiaohe.encode(s)
+        fun choices(keys: String) = DoubleLayout.xiaohe.choices(keys)
     }
+
+    fun display(input: String, preferred: String, style: String): CharSequence {
+        val out = android.text.SpannableStringBuilder()
+        val segments = segments(input, preferred.replace('·',' '))
+        var start = 0
+        var index = 0
+        while (start < input.length) {
+            if (input[start] == '\'') { start++; continue }
+            val end = if (start+1 < input.length && input[start+1] in 'a'..'z') start+2 else start+1
+            val code = input.substring(start,end)
+            val reading = segments.getOrNull(index++)?.reading ?: choices(code).firstOrNull()
+            if (out.isNotEmpty()) out.append(" · ")
+            val at = out.length
+            out.append(when {
+                reading == null || style == "keys" -> code
+                style == "both" -> "$reading($code)"
+                else -> reading
+            })
+            if (reading == null) out.setSpan(android.text.style.ForegroundColorSpan(0xffed5151.toInt()),at,out.length,33)
+            if (reading == null || code.length == 1) out.setSpan(android.text.style.UnderlineSpan(),at,out.length,33)
+            start = end
+        }
+        return out
+    }
+
+    var layout = DoubleLayout.xiaohe
+        set(value) {
+            if (field.order != value.order || field.natural != value.natural) clear()
+            field = value
+        }
+    fun encode(s: String) = layout.encode(s)
+    fun choices(keys: String) = layout.choices(keys)
 }

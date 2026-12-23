@@ -213,10 +213,13 @@ impl Engine {
                 }) { continue; }
             }
             readings.reverse();
+            let reading = readings.join(" ");
+            // Reject invalid paths instead of relabelling a different input.
+            if crate::reviewed::reading(&word, &reading) != Some(reading.as_str()) { continue; }
             results.push(Candidate {
                 word,
                 original_word: None,
-                reading: readings.join(" "),
+                reading,
                 consumed: n,
                 tier: TIER_COMPOSED,
                 cost: end.cost,

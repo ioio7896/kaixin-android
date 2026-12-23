@@ -12,8 +12,8 @@ internal object UiTokens {
     const val RADIUS_CONTROL: Int = 12
     const val RADIUS_CARD: Int = 16
     const val MIN_TOUCH: Int = 48
-    const val TITLE_SP: Int = 20
-    const val BODY_SP: Int = 15
+    const val TITLE_SP: Int = 22
+    const val BODY_SP: Int = 16
     const val CAPTION_SP: Int = 13
 
     @JvmStatic fun isDark(context: Context): Boolean = KeyboardTheme.resolveDark(context)
@@ -33,13 +33,13 @@ internal object UiTokens {
             @JvmField
             val LIGHT: Palette =
                 Palette(
-                    0xfff4f6fa.toInt(),
+                    0xfff5f6f8.toInt(),
                     0xffffffff.toInt(),
                     0xffeaf0f8.toInt(),
-                    0xff1b2430.toInt(),
+                    0xff20242c.toInt(),
                     0xff5b6675.toInt(),
-                    0xffdce3ec.toInt(),
-                    0xff315fa8.toInt(),
+                    0xffeceef2.toInt(),
+                    0xff3864d9.toInt(),
                     0xffe0eafb.toInt(),
                     0xffb3261e.toInt(),
                     0xfffce8e6.toInt(),
@@ -60,14 +60,14 @@ internal object UiTokens {
                 )
             val FLUENT_LIGHT: Palette =
                 Palette(
-                    0xfff1f6fc.toInt(),
+                    0xfff5f6f8.toInt(),
                     0xffffffff.toInt(),
-                    0xffe7eef7.toInt(),
-                    0xff152d4d.toInt(),
-                    0xff52657c.toInt(),
-                    0xffd8e3ef.toInt(),
-                    0xff0f5cbd.toInt(),
-                    0xffdeecff.toInt(),
+                    0xffeceef2.toInt(),
+                    0xff20242c.toInt(),
+                    0xff656d7b.toInt(),
+                    0xffeceef2.toInt(),
+                    0xff3864d9.toInt(),
+                    0xffe3ebff.toInt(),
                     0xffae3027.toInt(),
                     0xffffe9e6.toInt(),
                 )

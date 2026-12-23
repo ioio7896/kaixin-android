@@ -263,68 +263,6 @@ internal object CustomWordStore {
         }
     }
 
-    @JvmStatic
-    fun exportJson(context: Context): String {
-        synchronized(LOCK) {
-            return encode(load(context))
-        }
-    }
-
-    @JvmStatic
-    fun previewImport(json: String): List<Word> {
-        try {
-            val root = JSONObject(json)
-            if (root.getInt("version") != 1) throw IllegalArgumentException("不支持的词库格式")
-            val items: JSONArray = root.getJSONArray("words")
-            if (items.length() > 10000) throw IllegalArgumentException("导入最多 10000 条")
-            val words: MutableList<Word> = ArrayList()
-            for (i in 0 until items.length()) words.add(decode(items.getJSONObject(i)))
-            return words
-        } catch (error: org.json.JSONException) {
-            throw IllegalArgumentException("词库文件格式不正确")
-        }
-    }
-
-    @JvmStatic
-    fun importWords(context: Context, imported: List<Word>): Boolean =
-        importWords(context, imported, false)
-
-    @JvmStatic
-    fun importWords(context: Context, imported: List<Word>, replaceDuplicates: Boolean): Boolean {
-        synchronized(LOCK) {
-            if (
-                context
-                    .getSharedPreferences("settings", Context.MODE_PRIVATE)
-                    .getBoolean("privacy_mode", false)
-            )
-                throw IllegalStateException("隐私模式下不导入词语")
-            val all: MutableMap<String, Word> = LinkedHashMap(load(context))
-            for (word in imported) {
-                val old: Word? = all[word.text]
-                if (old == null || replaceDuplicates) all.put(word.text, word)
-                else {
-                    val readings: LinkedHashSet<String> = LinkedHashSet(old.readings)
-                    val aliases: LinkedHashSet<String> = LinkedHashSet(old.aliases)
-                    readings.addAll(word.readings)
-                    aliases.addAll(word.aliases)
-                    all.put(
-                        word.text,
-                        validate(
-                            word.text,
-                            readings.joinToString(","),
-                            aliases.joinToString(","),
-                            old.category,
-                            old.pinned || word.pinned,
-                            old.createdAt,
-                        ),
-                    )
-                }
-            }
-            if (all.size > 10000) throw IllegalArgumentException("合并后超过 10000 条上限")
-            return write(context, all)
-        }
-    }
-
     private fun decode(json: JSONObject): Word {
         return validate(
             json.getString("word"),

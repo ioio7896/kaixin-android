@@ -42,7 +42,8 @@ final class SettingsRows {
         row.setTag("setting-choice");
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(host.dp(SettingsUi.CARD_INSET), host.dp(10), host.dp(SettingsUi.CARD_INSET), host.dp(10));
-        row.setMinimumHeight(host.dp(ios ? 52 : SettingsUi.ROW_MIN_HEIGHT));
+        row.setMinimumHeight(host.dp(SettingsUi.ROW_MIN_HEIGHT));
+        if(summary!=null&&!summary.isEmpty())row.setMinimumHeight(host.dp(72));
         LinearLayout labels = new LinearLayout(host);
         labels.setTag("setting-choice");
         labels.setOrientation(LinearLayout.VERTICAL);
@@ -61,6 +62,7 @@ final class SettingsRows {
         row.addView(labels, labelsParams);
         Switch control = new Switch(host);
         control.setChecked(preferences.getBoolean(key, def));
+        host.refreshWithRows(()->control.setChecked(preferences.getBoolean(key,def)));
         control.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         control.setClickable(false);
         control.setFocusable(false);
@@ -115,6 +117,7 @@ final class SettingsRows {
                 node.setChecked(control.isChecked());
             }
         });
+        host.bindSetting(row, label,key,def);
         parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
@@ -152,6 +155,7 @@ final class SettingsRows {
         adjustment.addView(slider, new LinearLayout.LayoutParams(0, touch, 1));
         adjustment.addView(plus, new LinearLayout.LayoutParams(touch, touch));
         row.addView(adjustment, new LinearLayout.LayoutParams(-1, -2));
+        host.bindSetting(row, label,key,fallback);
         parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
 
         IntConsumer display = number -> {
@@ -223,11 +227,16 @@ final class SettingsRows {
 
     Runnable addSegmentedChoice(LinearLayout parent, String label, String key,
                                 String[] labels, String[] values, String fallback) {
-        return addSegmentedChoice(parent, label, key, labels, values, () -> choice(key, fallback));
+        return segments(parent, label, key, labels, values, () -> choice(key, fallback),fallback);
     }
 
     Runnable addSegmentedChoice(LinearLayout parent, String label, String key,
                                 String[] labels, String[] values, Supplier<String> selection) {
+        return segments(parent,label,key,labels,values,selection,values[0]);
+    }
+
+    private Runnable segments(LinearLayout parent,String label,String key,String[] labels,String[] values,
+                              Supplier<String> selection,String fallback) {
         LinearLayout control = new LinearLayout(host);
         control.setOrientation(LinearLayout.VERTICAL);
         control.setTag("setting-choice");
@@ -242,7 +251,7 @@ final class SettingsRows {
         TextView[] options = new TextView[labels.length];
         Runnable repaint = () -> {
             title.setTextColor(palette.textPrimary);
-            segments.setBackground(SettingsUi.capsule(host, palette.surfaceMuted, palette.divider, 0.75f));
+            if (labels.length <= 4) segments.setBackground(SettingsUi.capsule(host, palette.surfaceMuted, palette.divider, 0.75f));
             String selected = selection.get();
             boolean dark = UiTokens.isDark(host);
             for (int i = 0; i < options.length; i++) {
@@ -280,10 +289,19 @@ final class SettingsRows {
                 repaint.run();
             });
             options[i] = option;
-            segments.addView(option, new LinearLayout.LayoutParams(0, -1, 1));
+            if (labels.length <= 4) {
+                segments.addView(option, new LinearLayout.LayoutParams(0, -1, 1));
+            } else {
+                segments.setOrientation(LinearLayout.VERTICAL);
+                if (i % 3 == 0) segments.addView(new LinearLayout(host), new LinearLayout.LayoutParams(-1, -2));
+                LinearLayout row = (LinearLayout) segments.getChildAt(i / 3);
+                row.addView(option, new LinearLayout.LayoutParams(0, -2, 1));
+            }
         }
         host.bindPalette(control, repaint);
+        host.refreshWithRows(repaint);
         control.addView(segments, new LinearLayout.LayoutParams(-1, -2));
+        host.bindSetting(control,label,key,fallback);
         parent.addView(control, new LinearLayout.LayoutParams(-1, -2));
         return repaint;
     }
@@ -333,12 +351,17 @@ final class SettingsRows {
 
     void addChoice(LinearLayout parent, String label, String key, String[] labels,
                    String[] values, String defaultValue) {
+        if(values.length<=3 && java.util.Arrays.stream(labels).allMatch(s->s.length()<=4) &&
+                !"sound_volume".equals(key) && !"haptic_strength".equals(key)){
+            addSegmentedChoice(parent,label,key,labels,values,defaultValue);
+            return;
+        }
         LinearLayout row = new LinearLayout(host);
         row.setTag("setting-choice");
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(host.dp(SettingsUi.CARD_INSET), host.dp(8),
                 host.dp(SettingsUi.CARD_INSET), host.dp(8));
-        row.setMinimumHeight(host.dp(ios ? 52 : SettingsUi.ROW_MIN_HEIGHT));
+        row.setMinimumHeight(host.dp(SettingsUi.ROW_MIN_HEIGHT));
         host.bindPalette(row, () -> row.setBackground(host.pressableRoundRect(Color.TRANSPARENT,
                 palette.surfaceMuted, SettingsUi.CONTROL_RADIUS)));
         TextView title = host.text(label, UiTokens.BODY_SP, palette.textPrimary);
@@ -368,6 +391,7 @@ final class SettingsRows {
         row.setOnClickListener(v -> value.performClick());
         row.setFocusable(true);
         updateChoiceButton(value, label, key, defaultValue, labels, values);
+        host.bindSetting(row, label,key,defaultValue);
         parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
@@ -390,6 +414,23 @@ final class SettingsRows {
         updateChoiceButton(button, label, key, defaultValue, labels, values);
         button.setOnClickListener(v -> {
             String selected = choice(key, defaultValue);
+            if(values.length>=4){
+                java.util.List<Integer> available=new java.util.ArrayList<>();
+                java.util.List<String> titles=new java.util.ArrayList<>();
+                for(int i=0;i<values.length;i++) if(showOption.test(values[i])){available.add(i);titles.add(labels[i]);}
+                android.app.AlertDialog sheet=new android.app.AlertDialog.Builder(host).setTitle(label)
+                        .setSingleChoiceItems(titles.toArray(new String[0]),available.indexOf(Arrays.asList(values).indexOf(selected)),(dialog,which)->{
+                            int index=available.get(which);
+                            if(!canSelect.test(values[index]))return;
+                            preferences.edit().putString(key,values[index]).apply();
+                            updateChoiceButton(button,label,key,defaultValue,labels,values);
+                            dialog.dismiss();
+                        }).setNegativeButton("取消",null).create();
+                sheet.show();
+                sheet.getWindow().setGravity(Gravity.BOTTOM);
+                sheet.getWindow().setLayout(Math.min(host.dp(560),host.getResources().getDisplayMetrics().widthPixels),-2);
+                return;
+            }
             RoundedCardPopup menu = RoundedCardPopup.settings(host, label);
             for (int i = 0; i < values.length; i++) {
                 if (!showOption.test(values[i])) continue;

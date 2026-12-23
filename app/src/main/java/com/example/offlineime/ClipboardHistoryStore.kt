@@ -16,6 +16,16 @@ import org.json.JSONObject
 /** Accessed exclusively on PersonalDataIO. Only changed rows are encrypted again. */
 internal class ClipboardHistoryStore {
     companion object {
+        fun mergeCopy(rows: List<Entry>, batch: List<String>, promote: Boolean, time: Long): List<Entry> {
+            val existing = rows.associateBy { it.text }
+            val changed = batch.filterTo(linkedSetOf()) { promote || it !in existing }
+            val updated = changed.map { text ->
+                val old = existing[text]
+                Entry(text, time, old?.pinned == true, if (old?.pinned == true) old.rank else time)
+            }
+            return updated + rows.filterNot { it.text in changed }
+        }
+
         private const val PREFS: String = "clipboard_history"
         private const val KEY_ALIAS: String = "offline_ime_clipboard"
         private const val ROW_KEY: String = "offline_ime_clipboard_rows"
@@ -385,26 +395,25 @@ internal class ClipboardHistoryStore {
         return byText[text]
     }
 
-    fun capture(text: String, stamp: Long, event: Boolean): Boolean {
-        val rows: MutableList<Entry> = ArrayList(load())
-        val token: String = (if (stamp == 0L) id(text) else "")
-        if ((if (stamp > 0) stamp <= checkpoint else (token == fallback) && !event)) return false
-        val old: Entry? = find(text)
-        if (old == null || settings.getBoolean("clipboard_promote", true)) {
-            rows.remove(old)
-            val time: Long = (if (stamp > 0) stamp else System.currentTimeMillis())
-            rows.add(
-                Entry(
-                    text,
-                    time,
-                    old != null && old.pinned,
-                    (if (old != null && old.pinned) old.rank else time),
-                )
-            )
+    fun capture(text: String, stamp: Long, event: Boolean): Boolean =
+        captureBatch(listOf(text), stamp, event)
+
+    fun captureBatch(texts: List<String>, stamp: Long, event: Boolean): Boolean {
+        val batch = texts.filter { canStore(it) }.distinct()
+        if (batch.isEmpty()) return false
+        val rows = load()
+        val token = when {
+            stamp != 0L -> ""
+            batch.size == 1 -> id(batch.first())
+            else -> id(batch.joinToString("") { "${it.length}:$it" })
         }
-        val next: List<Entry> = normalize(rows)
-        persist(next, Math.max(checkpoint, stamp), token)
-        return find(text) != null
+        if (if (stamp > 0) stamp <= checkpoint else token == fallback && !event) return false
+        val promote = settings.getBoolean("clipboard_promote", true)
+        val time = if (stamp > 0) stamp else System.currentTimeMillis()
+        val merged = mergeCopy(rows, batch, promote, time)
+        // Persist the whole copy before advancing the shared event checkpoint.
+        persist(normalize(merged), maxOf(checkpoint, stamp), token)
+        return batch.first() in byText
     }
 
     fun add(text: String) {

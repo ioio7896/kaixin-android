@@ -20,7 +20,11 @@ internal class KeyboardTheme {
         const val STYLE_SCULPTED: String = "sculpted"
         const val STYLE_SOFT_FLAT: String = "soft_flat"
         const val STYLE_BORDERLESS: String = "borderless"
-        const val DEFAULT_RADIUS: Int = 8
+        const val STYLE_FLOAT = "floating"
+        const val STYLE_CERAMIC = "ceramic"
+        const val STYLE_GLASS = "glass"
+        const val STYLE_MECHANICAL = "mechanical"
+        const val DEFAULT_RADIUS: Int = 9
         const val DEFAULT_GAP: Int = 2
         const val DEFAULT_KEY_WEIGHT: Int = 500
         const val SKIN_IOS_WARM: String = "ios_warm"
@@ -60,6 +64,30 @@ internal class KeyboardTheme {
         val SKINS: List<Skin> =
             Collections.unmodifiableList(
                 Arrays.asList(
+                    Skin("cloud", "云瓷白", "微悬浮", STYLE_FLOAT,
+                        intArrayOf(0xffeceef2.toInt(), 0xffffffff.toInt(), 0xffd9dee7.toInt(), 0xff3864d9.toInt(), 0xff20242c.toInt()),
+                        intArrayOf(0xff141518.toInt(), 0xff303237.toInt(), 0xff23252a.toInt(), 0xff89a8ff.toInt(), 0xfff1f2f5.toInt())),
+                    Skin("moon", "月岩黑", "柔和平面", STYLE_SOFT_FLAT,
+                        intArrayOf(0xffe6e7ea.toInt(), 0xfffafafa.toInt(), 0xffd1d3d9.toInt(), 0xff445b93.toInt(), 0xff20242c.toInt()),
+                        intArrayOf(0xff141518.toInt(), 0xff303237.toInt(), 0xff23252a.toInt(), 0xff89a8ff.toInt(), 0xfff1f2f5.toInt())),
+                    Skin("cream", "奶油杏", "柔光陶瓷", STYLE_CERAMIC,
+                        intArrayOf(0xffefe8de.toInt(), 0xfffffcf5.toInt(), 0xffe3d7c8.toInt(), 0xffa65a37.toInt(), 0xff382d29.toInt()),
+                        intArrayOf(0xff231e1b.toInt(), 0xff443933.toInt(), 0xff362c27.toInt(), 0xffffab80.toInt(), 0xfffff5e8.toInt())),
+                    Skin("celadon", "青瓷绿", "微悬浮", STYLE_FLOAT,
+                        intArrayOf(0xffe3ede8.toInt(), 0xfff9fffc.toInt(), 0xffcddfd6.toInt(), 0xff28765b.toInt(), 0xff20362c.toInt()),
+                        intArrayOf(0xff14231d.toInt(), 0xff2b4036.toInt(), 0xff20332a.toInt(), 0xff8ddab3.toInt(), 0xffecfff6.toInt())),
+                    Skin("rose_mist", "樱花粉", "柔光陶瓷", STYLE_CERAMIC,
+                        intArrayOf(0xfff5e8ed.toInt(), 0xfffffbfd.toInt(), 0xffebd3de.toInt(), 0xffb44270.toInt(), 0xff422836.toInt()),
+                        intArrayOf(0xff291d24.toInt(), 0xff49323e.toInt(), 0xff392631.toInt(), 0xffffa6cc.toInt(), 0xffffeef6.toInt())),
+                    Skin("mist_sky", "雾霾蓝", "柔和平面", STYLE_SOFT_FLAT,
+                        intArrayOf(0xffe2eaf4.toInt(), 0xfff9fcff.toInt(), 0xffcbd9ec.toInt(), 0xff365fa5.toInt(), 0xff1e3047.toInt()),
+                        intArrayOf(0xff17202e.toInt(), 0xff2d4056.toInt(), 0xff213246.toInt(), 0xffa0c5ff.toInt(), 0xfff2f8ff.toInt())),
+                    Skin("taro", "香芋紫", "通透玻璃", STYLE_GLASS,
+                        intArrayOf(0xffece8f5.toInt(), 0xfffdfbff.toInt(), 0xffddd5ed.toInt(), 0xff7352b5.toInt(), 0xff30283f.toInt()),
+                        intArrayOf(0xff221c30.toInt(), 0xff3c344e.toInt(), 0xff302840.toInt(), 0xffcfb4ff.toInt(), 0xfffaf3ff.toInt())),
+                    Skin("pencil", "石墨灰", "方圆机械", STYLE_MECHANICAL,
+                        intArrayOf(0xffe5e7ea.toInt(), 0xfff7f8fa.toInt(), 0xffcfd3db.toInt(), 0xff475a7b.toInt(), 0xff21232a.toInt()),
+                        intArrayOf(0xff242628.toInt(), 0xff3b3e42.toInt(), 0xff303236.toInt(), 0xffb5c9e8.toInt(), 0xfff1f3f5.toInt())),
                     Skin(
                         SKIN_IOS_WARM,
                         "温润立体",
@@ -123,7 +151,7 @@ internal class KeyboardTheme {
                         ),
                     ),
                     Skin(
-                        "cream",
+                        "legacy_cream",
                         "奶油米白",
                         intArrayOf(
                             0xffeee7d8.toInt(),
@@ -160,7 +188,7 @@ internal class KeyboardTheme {
                     ),
                     Skin(
                         "sakura",
-                        "樱花粉",
+                        "樱花粉 · 经典",
                         intArrayOf(
                             0xfff7e6eb.toInt(),
                             0xfffff9fb.toInt(),
@@ -232,7 +260,7 @@ internal class KeyboardTheme {
                     ),
                     Skin(
                         "graphite",
-                        "石墨灰",
+                        "石墨灰 · 经典",
                         intArrayOf(
                             0xffdfe3e6.toInt(),
                             0xfff4f6f7.toInt(),
@@ -478,7 +506,7 @@ internal class KeyboardTheme {
 
         @JvmStatic
         fun selectedSkin(preferences: SharedPreferences): Skin =
-            skin(preferences.getString(PREF_SKIN, SKIN_IOS_WARM) ?: SKIN_IOS_WARM)
+            skin(preferences.getString(PREF_SKIN, "cloud") ?: "cloud")
 
         @JvmStatic
         fun keyStyle(preferences: SharedPreferences, skin: Skin): String {
@@ -489,6 +517,7 @@ internal class KeyboardTheme {
 
         @JvmStatic
         fun normalizeKeyStyle(value: String): String {
+            if (value in listOf(STYLE_FLOAT, STYLE_CERAMIC, STYLE_GLASS, STYLE_MECHANICAL)) return value
             if ((STYLE_SOFT_FLAT == value) || (STYLE_BORDERLESS == value)) return value
             return STYLE_SCULPTED
         }
@@ -498,6 +527,12 @@ internal class KeyboardTheme {
             if (value <= 420) return 400
             if (value >= 580) return 600
             return 500
+        }
+
+        @JvmStatic
+        fun preview(c: Context, dark: Boolean): KeyboardTheme {
+            val p = SettingsRepository.preferences(c)
+            return forSkin(c, selectedSkin(p), dark, p.getBoolean("high_contrast", false), null, true, true)
         }
 
         @JvmStatic
@@ -551,7 +586,11 @@ internal class KeyboardTheme {
             allowCustomKeyColors: Boolean,
         ): KeyboardTheme {
             val p: SharedPreferences = SettingsRepository.preferences(c)
-            val resolved: IntArray = resolveColors(c, selected, dark)
+            val tablet = KeyboardPlacement.pad(c)
+            val padColors = tablet && selected.id == "cloud" && p.getBoolean("pad_palette",true)
+            val resolved: IntArray = if (!padColors) resolveColors(c, selected, dark)
+                else if (dark) intArrayOf(0xff15161a.toInt(),0xff303238.toInt(),0xff24262b.toInt(),0xff89a8ff.toInt(),0xfff2f3f5.toInt())
+                else intArrayOf(0xffe8ebf0.toInt(),0xffffffff.toInt(),0xffd6dce5.toInt(),0xff3864d9.toInt(),0xff20242c.toInt())
             val colors: IntArray =
                 (if (highContrast)
                     ((if (dark)
@@ -585,6 +624,25 @@ internal class KeyboardTheme {
                     customFunction = true
                 }
             }
+            val customize = allowCustomKeyColors && !highContrast
+            val automatic = p.getBoolean("auto_dark", true)
+            fun override(index: Int): Int? {
+                if (!customize || !p.getBoolean("custom_colors", false)) return null
+                val name = "tone_$index"
+                if (!p.contains(name)) return null
+                val raw = p.getInt(name, 0)
+                if (!dark || !automatic) return raw
+                return when (index) {
+                    0,1,2 -> mix(colors[index], raw, .14)
+                    3,4,5 -> mix(raw, 0xffffffff.toInt(), .60)
+                    else -> mix(colors[1], raw, .29)
+                }
+            }
+            for (i in colors.indices) override(i)?.let {
+                colors[i] = it
+                if (i == 1) customLetter = true
+                if (i == 2) customFunction = true
+            }
             val style: String =
                 (if (styleOverride != null) styleOverride else keyStyle(p, selected))
             val weight: Int = SettingsRepository.integer(p, "key_weight", DEFAULT_KEY_WEIGHT)
@@ -598,9 +656,9 @@ internal class KeyboardTheme {
                 colors[2],
                 colors[3],
                 colors[4],
-                SettingsRepository.integer(p, "key_radius", DEFAULT_RADIUS).toFloat(),
-                SettingsRepository.integer(p, "key_font", 20).toFloat(),
-                SettingsRepository.integer(p, "key_gap", DEFAULT_GAP).toFloat(),
+                if (tablet) SettingsRepository.integer(p, "pad_radius", 11).toFloat() else SettingsRepository.integer(p, "key_radius", DEFAULT_RADIUS).toFloat(),
+                if (tablet) SettingsRepository.integer(p, "pad_font", 24).toFloat() else SettingsRepository.integer(p, "key_font", 22).toFloat(),
+                if (tablet) SettingsRepository.integer(p, "pad_gap", 3).toFloat() else SettingsRepository.integer(p, "key_gap", DEFAULT_GAP).toFloat(),
                 dark,
                 style,
                 weight,
@@ -608,7 +666,15 @@ internal class KeyboardTheme {
                 bgDim,
                 customLetter,
                 customFunction,
-            )
+            ).also { result ->
+                result.tablet = tablet
+                if (customize) {
+                    result.hintOverride = override(5) ?: if (padColors) (if (dark) 0xffa4aab5.toInt() else 0xff657184.toInt()) else null
+                    result.pressOverride = override(6)
+                    result.autoText = !p.getBoolean("custom_colors", false) || p.getBoolean("auto_text", true)
+                    for (name in effectDefaults.keys) result.adjust(name, SettingsRepository.integer(p, name, effectDefaults.getValue(name)))
+                }
+            }
         }
 
         private fun resolveColors(c: Context, selected: Skin, dark: Boolean): IntArray {
@@ -700,7 +766,11 @@ internal class KeyboardTheme {
             return (((0xff000000.toInt() or ((red shl 16))) or ((green shl 8))) or blue)
         }
 
-        private fun contrast(first: Int, second: Int): Double {
+        val effectDefaults = mapOf("cap_shadow" to 50, "cap_depth" to 100, "cap_border" to 0,
+            "cap_opacity" to 100, "cap_motion" to 100, "wall_blur" to 0, "wall_opacity" to 100)
+
+        @JvmStatic
+        fun contrast(first: Int, second: Int): Double {
             val a: Double = luminance(first)
             val b: Double = luminance(second)
             return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
@@ -757,6 +827,31 @@ internal class KeyboardTheme {
             this.preferredStyle = preferredStyle
             this.light = light
             this.dark = dark
+        }
+    }
+
+    var tablet = false
+    var hintOverride: Int? = null
+    var pressOverride: Int? = null
+    var autoText = true
+    var shadow = .5f
+    var depth = 1f
+    var border = 0f
+    var opacity = 1f
+    var motion = 1f
+    var blur = 0
+    var wallOpacity = 1f
+
+    fun adjust(name: String, value: Int) {
+        val proportion = value / 100f
+        when (name) {
+            "cap_shadow" -> shadow = proportion
+            "cap_depth" -> depth = proportion
+            "cap_border" -> border = proportion
+            "cap_opacity" -> opacity = proportion
+            "cap_motion" -> motion = proportion
+            "wall_blur" -> blur = value
+            "wall_opacity" -> wallOpacity = proportion
         }
     }
 
@@ -850,7 +945,7 @@ internal class KeyboardTheme {
                 (if (dark) 0x14 else 0x10),
             )
         accentForeground =
-            (if (contrast(0xffffffff.toInt(), accent) >= 4.5) 0xffffffff.toInt()
+            (if (accent == 0xff89a8ff.toInt()) 0xff102653.toInt() else if (contrast(0xffffffff.toInt(), accent) >= 4.5) 0xffffffff.toInt()
             else readableText(0xff141820.toInt(), accent))
         accentPressed =
             (if (dark) mix(accent, 0xffffffff.toInt(), 0.14)
@@ -872,11 +967,11 @@ internal class KeyboardTheme {
         keyText = readableText(text, letterBackground)
         functionText = readableText(text, controlBackground)
         spaceText = readableText(mix(keyText, letterBackground, 0.24), letterBackground)
-        candidateHighlight = mix(key, accent, (if (dark) 0.22 else 0.13))
+        candidateHighlight = background
         candidatePressedBackground = mix(background, accent, (if (dark) 0.24 else 0.12))
         candidateChipBackground = mix(background, accent, (if (dark) 0.20 else 0.11))
         candidateChipText = readableText(accent, candidateChipBackground)
-        candidatePrimaryText = readableText(accent, candidateHighlight)
+        candidatePrimaryText = readableText(if (accent == 0xff3864d9.toInt()) 0xff315dcc.toInt() else accent, candidateHighlight)
         candidateRegularText = readableText(text, background)
         candidatePressedPrimaryText = readableText(accent, candidatePressedBackground)
         candidatePressedText = readableText(text, candidatePressedBackground)
@@ -893,10 +988,16 @@ internal class KeyboardTheme {
     fun isBorderless(): Boolean = (STYLE_BORDERLESS == keyStyle)
 
     fun keyForeground(functionKey: Boolean, spaceKey: Boolean): Int =
-        (if (spaceKey) spaceText else (if (functionKey) functionText else keyText))
+        (if (!autoText) text else if (spaceKey) spaceText else (if (functionKey) functionText else keyText))
 
     fun keySecondaryForeground(functionKey: Boolean, spaceKey: Boolean): Int =
-        withAlpha(keyForeground(functionKey, spaceKey), (if (isDark) 0x9c else 0x8a))
+        if (hintOverride != null) (if (autoText) readableText(hintOverride!!, if (functionKey) function else key) else hintOverride!!)
+        else if (skinId == "cloud" && !functionKey && !hasCustomLetterColor && !hasCustomBackground &&
+            background == (if (isDark) 0xff141518.toInt() else 0xffeceef2.toInt()))
+            (if (isDark) 0xffa1a7b3.toInt() else 0xff677487.toInt())
+        else withAlpha(keyForeground(functionKey, spaceKey), (if (isDark) 0x9c else 0x8a))
+
+    fun wallpaperDim(dim: Int): Int = 100 - ((100 - dim) * wallOpacity).toInt()
 
     fun emphasizedBackground(): Int = accent
 

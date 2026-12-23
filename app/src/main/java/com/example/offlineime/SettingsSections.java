@@ -6,6 +6,8 @@ import android.content.Context;
 enum SettingsSections {
     SETUP(R.string.settings_setup, 0, 0, 0),
     APPEARANCE(R.string.settings_appearance, R.string.settings_appearance_summary, R.drawable.ic_toolbar_keyboard, 0xff7958d7),
+    PAD(R.string.pad_title,R.string.pad_summary,R.drawable.ic_settings_home_layout,0xff3864d9),
+    FEEDBACK(R.string.settings_feedback, R.string.settings_feedback_summary, R.drawable.ic_toolbar_voice, 0xff3864d9),
     CANDIDATE(R.string.settings_candidate, R.string.settings_candidate_summary, R.drawable.ic_settings_text, 0xff1474db),
     INPUT(R.string.settings_input, R.string.settings_input_summary, R.drawable.ic_settings_home_bolt, 0xff208944),
     LAYOUT(R.string.settings_layout, R.string.settings_layout_summary, R.drawable.ic_settings_home_layout, 0xffc66a0b),
@@ -40,19 +42,14 @@ enum SettingsSections {
             KeyboardTheme.PREF_SKIN, "dark", "appearance_mode", KeyboardTheme.PREF_KEY_STYLE, "key_weight",
             KeyboardTheme.PREF_LETTER_COLOR, KeyboardTheme.PREF_FUNCTION_COLOR,
             KeyboardBackgroundStore.PREF_ENABLED, KeyboardBackgroundStore.PREF_DIM, KeyboardBackgroundStore.PREF_REVISION,
-            "high_contrast", "one_hand", "one_hand_side", "one_hand_width",
-            "split_keyboard", "split_gap", "split_center_panel", "floating", "floating_width", "floating_height",
-            "tablet_preset_portrait", "tablet_preset_landscape",
-            "tablet_pc_layout", "tablet_width_mode", "tablet_edge_margin",
-            "floating_width_portrait", "floating_width_landscape", "floating_height_portrait", "floating_height_landscape",
-            "floating_x_portrait", "floating_x_landscape", "floating_y_portrait", "floating_y_landscape",
-            "key_height_landscape", "key_height", "keyboard_height", "key_font", "key_radius", "key_gap", "key_preview",
-            "haptic_strength", "sound_volume"
+            "high_contrast", "key_font", "key_radius", "key_gap", "custom_colors", "auto_dark", "auto_text",
+            "tone_0","tone_1","tone_2","tone_3","tone_4","tone_5","tone_6",
+            "cap_shadow","cap_depth","cap_border","cap_opacity","cap_motion","wall_blur","wall_opacity"
     };
 
     /** “输入体验”恢复默认时清除的键。 */
     static final String[] INPUT_KEYS = {
-            "output_script", "default_layout", "mixed_english", "paired_punctuation", "gesture_hints",
+            "output_script", "mixed_english", "paired_punctuation", "gesture_hints",
             "pinyin_scheme", DictionaryOptions.PREF_SINGLE_MODE, "nine_key_swipe_numbers", "nine_key_labels", "nine_short_words",
             "nine_word_completion", "full_pinyin", "short_pinyin", "mixed_pinyin", "double_initials",
             "next_word_prediction", "emoji_candidates", "emoji_legacy_markers", "basic_context",
@@ -69,10 +66,19 @@ enum SettingsSections {
     };
 
     /** “键盘布局”显示选项恢复默认时清除的键（工具栏入口另有独立的恢复按钮）。 */
-    static final String[] LAYOUT_KEYS = {"toolbar", "show_mode", "show_composing"};
+    static final String[] LAYOUT_KEYS = {"one_hand", "one_hand_side", "one_hand_width",
+            "split_keyboard", "split_gap", "split_center_panel", "floating", "floating_width", "floating_height",
+            "tablet_preset_portrait", "tablet_preset_landscape",
+            "tablet_pc_layout", "tablet_width_mode", "tablet_edge_margin",
+            "tablet_preset_window","floating_x_window","floating_y_window","floating_width_window","floating_height_window",
+            "floating_width_portrait", "floating_width_landscape", "floating_height_portrait", "floating_height_landscape",
+            "floating_x_portrait", "floating_x_landscape", "floating_y_portrait", "floating_y_landscape",
+            "key_height_landscape", "key_height", "keyboard_height", "key_english_layout", "key_lift", "key_inset", "qwerty_bottom_punctuation", "qwerty_swipe_symbols", "default_layout", "qwerty_number_row", "toolbar", "show_mode", "show_composing"};
 
     String[] resetKeys() {
         switch (this) {
+            case PAD: return PadSettings.KEYS;
+            case FEEDBACK: return new String[]{"sound_type","audio_enabled","vibration_enabled","key_preview","haptic_strength","sound_volume","sound","haptic"};
             case APPEARANCE: return APPEARANCE_KEYS;
             case CANDIDATE: return CandidateTextStyle.KEYS;
             case INPUT: return INPUT_KEYS;

@@ -169,6 +169,7 @@ impl<I: SeqIndex> Walker<'_, I> {
             self.out.push(RangeHit { src: self.src, start: self.start, end: node, lo, hi: exact_end, info, completion: false });
         }
         if self.complete_nine && node == self.g.len && info.full >= 2
+            && (self.g.numeric || info.full == 3)
             && info.abbr == 0 && (2..4).contains(&depth) && exact_end < hi
         {
             self.out.push(RangeHit { src: self.src, start: self.start, end: node, lo: exact_end, hi, info, completion: true });

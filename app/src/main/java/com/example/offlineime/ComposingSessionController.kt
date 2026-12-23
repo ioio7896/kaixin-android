@@ -181,7 +181,7 @@ internal class ComposingSessionController {
     ): List<String> {
         if (dictionary == null || segment == null || sensitive) return emptyList()
         val spelling = buffer.substring(segment.start, segment.end)
-        if (doublePinyin) return ShuangpinInput.choices(spelling).sortedWith(PinyinDisplayOrder.READINGS)
+        if (doublePinyin) return shuangpin.choices(spelling).sortedWith(PinyinDisplayOrder.READINGS)
         val readings = dictionary.syllableChoices(spelling, nine).toMutableList()
         val current = if (nine) PinyinDictionary.toT9(segment.reading) else segment.reading
         if (segment.locked && current == spelling && segment.reading !in readings) readings.add(segment.reading)

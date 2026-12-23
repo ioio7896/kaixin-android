@@ -42,6 +42,10 @@ impl Engine {
         let sentence = !creation && req.flags & F_SENTENCE != 0;
         let names = !creation && req.flags & F_NAMES != 0;
         let complete_nine = numeric && !creation && req.flags & (F_NINE_COMPLETION | F_FULL) == (F_NINE_COMPLETION | F_FULL);
+        // Reuse the bounded dictionary completion walk after three complete
+        // syllables, before the next initial has been entered.
+        let complete_letters = !numeric && !constrained && !creation && opt.full
+            && g.start == 0 && n >= 6 && g.raw.bytes().all(|b| b.is_ascii_lowercase());
         let previous = prior.filter(|cached| {
             cached.index_revision == user.index_revision
                 && cached.custom_words_revision == user.custom_words_revision
@@ -59,7 +63,7 @@ impl Engine {
             let mut built_hits = Vec::new();
             let mut completed = (!creation && !constrained).then(CompletedWalks::default);
             self.collect_hits(
-                &g, &user, &starts, names, complete_nine, &mut built_hits, cancel,
+                &g, &user, &starts, names, complete_nine || complete_letters, &mut built_hits, cancel,
                 previous.as_deref(), &mut completed,
             )?;
             if numeric && !creation {
@@ -232,7 +236,36 @@ impl Engine {
             })?;
         }
 
-        if sentence {
+        // A whole word for the entire input (including its unfinished last
+        // syllable) is stronger evidence than a sequence of homophones.
+        // Leave explicit segmentation and long sentence decoding intact.
+        let has_whole_word = list.iter().any(|c| {
+            c.consumed == n && (2..=5).contains(&c.word_chars) && c.tier <= TIER_PREFIX
+                && (c.tier <= TIER_EXACT_FULL || c.score >= COMMON_SCORE)
+        });
+        let mut completed_word = false;
+        if complete_letters && !has_whole_word && !list.iter().any(|c| c.consumed == n) {
+            for hit in hits.iter().filter(|h| h.completion && h.info.full == 3) {
+                for i in hit.lo..hit.hi.min(hit.lo + 32) {
+                    cancel.step()?;
+                    let entry = self.dict.entry(i);
+                    if entry.len != 4 || entry.score < 6000 { continue; }
+                    let word = self.dict.word(entry.word);
+                    if user.is_blocked(word) { continue; }
+                    let seq = self.dict.entry_syllables_buf(&entry);
+                    let cost = base_cost(entry.score) + WORD_COST
+                        - user.bonus(word, seq.as_slice(), ctx.query_time) - ctx.bonus(&user, word);
+                    push_raw(&mut list, &mut by_word, RawCandidate {
+                        front: 10, secondary_single: false, score: entry.score,
+                        word: Cow::Borrowed(word), word_chars: 4, seq, reading: None,
+                        consumed: n, tier: TIER_PREFIX, cost, segments: Vec::new(),
+                    }, &better_candidate);
+                    completed_word = true;
+                }
+            }
+        }
+        let reviewed_split = !numeric && crate::reviewed::rejected_key(&g.raw);
+        if sentence && (constrained || !(has_whole_word || completed_word || reviewed_split)) {
             let basic_ctx = req.flags & F_BASIC_CONTEXT != 0;
             // The sentence does not depend on the page size. Reuse it for
             // supplemental ranking only with identical context and score time.

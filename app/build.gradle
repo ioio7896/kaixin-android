@@ -188,7 +188,8 @@ def ndkHostTag = onWindows ? "windows-x86_64"
 def cargoHome = System.getenv("CARGO_HOME") ?: new File(System.getProperty("user.home"), ".cargo").path
 def rustupHome = System.getenv("RUSTUP_HOME") ?: new File(System.getProperty("user.home"), ".rustup").path
 def cargoExecutable = new File(cargoHome, "bin/cargo" + (onWindows ? ".exe" : "")).with { it.isFile() ? it.path : "cargo" }
-def engineSources = fileTree(engineDir) { include "src/**", "Cargo.toml", "Cargo.lock" }
+def engineSources = files(fileTree(engineDir) { include "src/**", "Cargo.toml", "Cargo.lock" },
+        rootProject.file("data_sources/lexicon-corrections/reviewed.tsv"))
 
 tasks.register("generateEmojiCatalog", Exec) {
     inputs.dir(emojiSource)

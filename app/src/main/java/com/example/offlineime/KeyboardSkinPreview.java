@@ -67,6 +67,36 @@ final class KeyboardSkinPreview extends View {
         update(null, 0);
     }
 
+    private boolean splitSample,fnSample,duplicateSample,rightShiftSample;
+    private String centerSample;
+    private boolean qwertz;
+    private int sample=-1;
+    private float touchX=-1,touchY=-1;
+    private static final int[] DOWN={android.R.attr.state_pressed};
+    private static final int[] UP={};
+    private static final String[] ENGLISH={"hello","help","happy","home","how","here","hi","he","hey"};
+
+    void setSample(int n){sample=n;update(null,0);}
+    void preview(boolean dark,String key,int value){
+        KeyboardTheme temp=KeyboardTheme.preview(getContext(),dark);
+        if(key!=null)temp.adjust(key,value);
+        setTheme(temp);
+        update(key,value);
+    }
+    void enableInteraction(){
+        sample=0;
+        setClickable(true);
+        setOnTouchListener((v,e)->{
+            int type=e.getActionMasked();
+            boolean down=type==0||type==2;
+            touchX=down?e.getX():-1;
+            touchY=down?e.getY():-1;
+            if(type==1)performClick();
+            invalidate();
+            return true;
+        });
+    }
+
     void refresh(String key, int value) {
         setTheme(KeyboardTheme.from(getContext(), false));
         update(key, value);
@@ -90,9 +120,9 @@ final class KeyboardSkinPreview extends View {
         Map<String, Object> values = new HashMap<>(preferences.getAll());
         if (key != null) values.put(key, value);
         candidateStyle = CandidateTextStyle.fromValues(values);
-        keyFont = SettingsRepository.integer(values, "key_font", (int) theme.font);
-        keyRadius = SettingsRepository.integer(values, "key_radius", (int) theme.radius);
-        keyGap = SettingsRepository.integer(values, "key_gap", (int) theme.gap);
+        keyFont = SettingsRepository.integer(values, KeyboardPlacement.pad(getContext())?"pad_font":"key_font", (int) theme.font);
+        keyRadius = SettingsRepository.integer(values, KeyboardPlacement.pad(getContext())?"pad_radius":"key_radius", (int) theme.radius);
+        keyGap = SettingsRepository.integer(values, KeyboardPlacement.pad(getContext())?"pad_gap":"key_gap", (int) theme.gap);
         customBgDim = KeyboardBackgroundStore.clampDimPercent(SettingsRepository.integer(values,
                 KeyboardBackgroundStore.PREF_DIM, theme.customBgDim));
         letterFace.setRadius(keyRadius);
@@ -106,15 +136,23 @@ final class KeyboardSkinPreview extends View {
                 : SettingsRepository.integer(values, "key_height", tablet ? 320 : KeyboardSizing.DEFAULT_HEIGHT);
 
         nine = "nine".equals(SettingsRepository.string(values, "default_layout", "qwerty"));
+        qwertz=sample==1 && "qwertz".equals(preferences.getString("key_english_layout","qwerty"));
+        if(sample>=0)nine=sample==2;
         traditional = "traditional".equals(SettingsRepository.string(values, "output_script", "simplified"));
         showNineNumbers = !"letters".equals(SettingsRepository.string(values, "nine_key_labels", "letters_numbers"));
-        tabletPcPreview = tablet && !nine && SettingsRepository.bool(values, "tablet_pc_layout", true);
-        showNumberRow = !nine && (tabletPcPreview || SettingsRepository.bool(values, "qwerty_number_row", false));
+        splitSample = !nine && KeyboardPlacement.split(getContext(),preferences);
+        centerSample = splitSample?KeyboardPlacement.splitCenterPanel(getContext(),preferences):"empty";
+        duplicateSample = preferences.getBoolean("pad_duplicate",false);
+        rightShiftSample = preferences.getBoolean("pad_right_shift",true);
+        tabletPcPreview = !nine && KeyboardPlacement.tabletPcLayout(getContext(),preferences);
+        fnSample = tabletPcPreview && preferences.getBoolean("pad_functions",true) && KeyboardPlacement.height(getContext(),preferences)>=290;
+        showNumberRow = !nine && (tabletPcPreview ? preferences.getBoolean("pad_numbers",true) : SettingsRepository.bool(values,"qwerty_number_row",false));
         showToolbar = !inputOptions && SettingsRepository.bool(values, "toolbar", true);
         showMode = SettingsRepository.bool(values, "show_mode", true);
         showComposing = inputOptions || layoutOptions && SettingsRepository.bool(values, "show_composing", true);
         code = nine ? "64426" : "xiaohe".equals(SettingsRepository.string(values, "pinyin_scheme", "full"))
                 ? "nihk" : "ni hao";
+        if(sample==1)code="hel";
         candidateCount = CandidatePaging.pageSize(SettingsRepository.integer(values, "candidate_count", 6));
         toolbar = showToolbar ? ToolbarConfig.actions(preferences) : Collections.emptyList();
         if (previewsHeight) {
@@ -129,13 +167,13 @@ final class KeyboardSkinPreview extends View {
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
-        int height = previewsHeight ? Math.round(dp(Math.max(110, Math.min(228, heightDp * 0.41f)))) : 0;
+        int height = previewsHeight ? Math.round(dp(Math.max(128, Math.min(228, heightDp * 0.55f)))) : 0;
         setMeasuredDimension(resolveSize(getSuggestedMinimumWidth(), widthSpec), resolveSize(height, heightSpec));
     }
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float padding = dp(5);
+        float padding = getHeight()<dp(119)?dp(2):dp(5);
         float width = getWidth() - 2 * padding;
         if (width <= 0 || getHeight() <= 2 * padding) return;
         float header = Math.min(dp(Math.max(16, candidateStyle.barHeight(getContext()) * 0.43f)),
@@ -146,11 +184,11 @@ final class KeyboardSkinPreview extends View {
         clipPath.addRoundRect(cardRect, dp(10), dp(10), Path.Direction.CW);
         int save = canvas.save();
         canvas.clipPath(clipPath);
-        Bitmap wallpaper = theme.hasCustomBackground ? KeyboardBackgroundStore.load(getContext()) : null;
+        Bitmap wallpaper = theme.hasCustomBackground ? KeyboardBackgroundStore.wallpaper(getContext(), theme) : null;
         if (wallpaper != null) {
             wallpaperBounds.set(0, 0, getWidth(), getHeight());
             KeyboardBackgroundStore.drawCenterCrop(canvas, wallpaper, wallpaperBounds,
-                    theme.background, customBgDim, paint, wallpaperSource);
+                    theme.background, theme.wallpaperDim(customBgDim), paint, wallpaperSource);
         } else {
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(theme.background);
@@ -160,24 +198,31 @@ final class KeyboardSkinPreview extends View {
         canvas.drawRect(0, 0, getWidth(), Math.max(1f, dp(0.75f)), paint);
 
         float top = padding;
-        if (showComposing) {
+        if (showComposing && getHeight()>=dp(fnSample?200:130)) {
             float stripHeight = Math.min(dp(15), getHeight() * 0.12f);
             drawComposingOverlay(canvas, padding, top, width, stripHeight);
             top += stripHeight + dp(2);
         }
-        if (showToolbar) {
+        if (showToolbar && getHeight()>=dp(fnSample?180:119)) {
             float height = Math.min(dp(18), getHeight() * 0.14f);
             drawToolbar(canvas, padding, top, width, height);
             top += height;
         }
         drawCandidates(canvas, padding, top, header, width);
         top += header;
-        float rowHeight = (getHeight() - padding - top) / (showNumberRow ? 5f : 4f);
+        float rowHeight = (getHeight() - padding - top) / (4f+(showNumberRow?1:0)+(fnSample?1:0));
         if (rowHeight >= 2f) {
             if (nine) {
                 drawNineKeys(canvas, padding, top, width, rowHeight);
                 drawBottomRow(canvas, padding, getHeight() - padding - rowHeight, width, rowHeight);
+            } else if (splitSample) {
+                drawSplit(canvas,padding,top,width,rowHeight);
             } else if (tabletPcPreview) {
+                if(fnSample){
+                    String[] keys={"Esc","Ctrl","Alt","行首","行尾","↑","↓","Del","复制","粘贴","全选","重做"};
+                    for(int i=0;i<keys.length;i++)drawKey(canvas,keys[i],"",padding+i*width/12,top,width/12,rowHeight,functionFace);
+                    top+=rowHeight;
+                }
                 drawTabletPcQwerty(canvas, padding, top, width, rowHeight);
             } else {
                 drawQwerty(canvas, padding, top, width, rowHeight);
@@ -234,7 +279,7 @@ final class KeyboardSkinPreview extends View {
     }
 
     private void drawCandidates(Canvas canvas, float left, float top, float height, float width) {
-        String[] words = traditional ? TRADITIONAL_WORDS : WORDS;
+        String[] words = sample==1 ? ENGLISH : traditional ? TRADITIONAL_WORDS : WORDS;
         float end = left + width;
         float textSize = Math.min(candidateStyle.textPx(getContext(), false) * 0.64f, height * 0.62f);
         float iconSize = Math.min(dp(14), height * 0.75f);
@@ -276,23 +321,48 @@ final class KeyboardSkinPreview extends View {
             drawLetterRow(canvas, "1234567890", left, top, cell, rowHeight);
             top += rowHeight;
         }
-        drawLetterRow(canvas, QWERTY[0], left, top, cell, rowHeight);
+        drawLetterRow(canvas, qwertz?"qwertzuiop":QWERTY[0], left, top, cell, rowHeight);
         drawLetterRow(canvas, QWERTY[1], left + cell / 2f, top + rowHeight, cell, rowHeight);
         float third = top + 2f * rowHeight;
         drawKey(canvas, "⇧", "", left, third, cell * 1.5f, rowHeight, functionFace);
-        drawLetterRow(canvas, QWERTY[2], left + cell * 1.5f, third, cell, rowHeight);
+        drawLetterRow(canvas, qwertz?"yxcvbnm":QWERTY[2], left + cell * 1.5f, third, cell, rowHeight);
         drawKey(canvas, "⌫", "", left + cell * 8.5f, third, cell * 1.5f, rowHeight, functionFace);
+    }
+
+    private void drawSplit(Canvas canvas,float x,float y,float width,float height){
+        String[] left={"qwert","asdfg","⇧"+(qwertz?"yxcv":"zxcv")+(duplicateSample?"b":""),"符数空"};
+        String[] right={qwertz?"zuiop":"yuiop","hjkl，","bnm"+(rightShiftSample?"⇧":"？")+"⌫","空。中↵"};
+        String[] center="numpad".equals(centerSample)?new String[]{"123","456","789",".0⌫"}:
+            "trackpad".equals(centerSample)?new String[]{"↔","触控板","选择","↔"}:
+            "arrows".equals(centerSample)?new String[]{"首尾","↑↓","←→","选择"}:
+            "edit".equals(centerSample)?new String[]{"撤销","复制","粘贴","选择"}:new String[]{"","","",""};
+        float gap=KeyboardPlacement.splitGap(SettingsRepository.preferences(getContext()));
+        if(!"empty".equals(centerSample))gap=Math.max(2.6f,gap);
+        float side=width*5.5f/(11+gap);
+        if(showNumberRow){
+            drawLetterRow(canvas,"12345",x,y,side/5,height);
+            drawLetterRow(canvas,"67890",x+width-side,y,side/5,height);
+            y+=height;
+        }
+        for(int i=0;i<4;i++){
+            drawLetterRow(canvas,left[i],x,y,side/left[i].length(),height);
+            drawLetterRow(canvas,right[i],x+width-side,y,side/right[i].length(),height);
+            if(!center[i].isEmpty())drawKey(canvas,center[i],"",x+side,y,width-2*side,height,functionFace);
+            y+=height;
+        }
     }
 
     private void drawTabletPcQwerty(Canvas canvas, float left, float top, float width, float rowHeight) {
         float unit = width / 12.5f;
+        if(showNumberRow){
         drawLetterRow(canvas, "1234567890", left, top, unit, rowHeight);
         drawKey(canvas, "-", "", left + unit * 10f, top, unit * 1.25f, rowHeight, letterFace);
         drawKey(canvas, "=", "", left + unit * 11.25f, top, unit * 1.25f, rowHeight, letterFace);
 
+        } else top-=rowHeight;
         float r1 = top + rowHeight;
         drawKey(canvas, "Tab", "", left, r1, unit * 1.0f, rowHeight, functionFace);
-        drawLetterRow(canvas, QWERTY[0], left + unit * 1.0f, r1, unit, rowHeight);
+        drawLetterRow(canvas, qwertz?"qwertzuiop":QWERTY[0], left + unit * 1.0f, r1, unit, rowHeight);
         drawKey(canvas, "⌫", "", left + unit * 11.0f, r1, unit * 1.5f, rowHeight, functionFace);
 
         float r2 = top + 2f * rowHeight;
@@ -303,7 +373,7 @@ final class KeyboardSkinPreview extends View {
 
         float r3 = top + 3f * rowHeight;
         drawKey(canvas, "⇧", "", left, r3, unit * 1.55f, rowHeight, functionFace);
-        drawLetterRow(canvas, QWERTY[2], left + unit * 1.55f, r3, unit, rowHeight);
+        drawLetterRow(canvas, qwertz?"yxcvbnm":QWERTY[2], left + unit * 1.55f, r3, unit, rowHeight);
         drawKey(canvas, "。", "", left + unit * 8.55f, r3, unit * 1.15f, rowHeight, letterFace);
         drawKey(canvas, "？", "", left + unit * 9.70f, r3, unit * 1.15f, rowHeight, letterFace);
         drawKey(canvas, "⇧", "", left + unit * 10.85f, r3, unit * 1.65f, rowHeight, functionFace);
@@ -373,13 +443,21 @@ final class KeyboardSkinPreview extends View {
     private void drawKey(Canvas canvas, String label, String hint, float left, float top,
                          float width, float height, KeyCapDrawable face) {
         float gapX = Math.min(dp(keyGap * (nine ? 0.6f : 0.48f)), width * 0.18f);
-        float gapY = Math.min(dp(keyGap * (nine ? 0.6f : 0.75f)), height * 0.16f);
+        float gapY = Math.min(dp(keyGap * (nine ? 0.6f : 0.75f)), height * (getHeight()<dp(119)?.09f:.16f));
         face.setBounds(Math.round(left + gapX), Math.round(top + gapY),
                 Math.round(left + width - gapX), Math.round(top + height - gapY));
+        boolean active=touchX>=left&&touchX<left+width&&touchY>=top&&touchY<top+height;
+        if(isClickable())face.setState(active?DOWN:UP);
+        if(active){
+            canvas.save();
+            float factor=1f-.045f*theme.getMotion();
+            canvas.scale(factor,factor,left+width/2f,top+height/2f);
+        }
         face.draw(canvas);
+        if(active)canvas.restore();
         int color = face == actionFace ? theme.accentForeground
                 : theme.keyForeground(face == functionFace, face == spaceFace);
-        float textY = top + face.faceOffset(false);
+        float textY = top + face.faceOffset(active);
         float glyphHeight = height - 2 * gapY;
         float maxWidth = Math.max(0f, width - 2 * gapX - dp(2));
         float x = left + width / 2f;
@@ -394,7 +472,7 @@ final class KeyboardSkinPreview extends View {
             drawLabel(canvas, label, x, textY, maxWidth, height, color, textSize);
         } else {
             drawLabel(canvas, hint, x, textY, maxWidth, height * 0.44f,
-                    KeyboardTheme.withAlpha(color, 0x80), textSize * 0.66f);
+                    theme.keySecondaryForeground(face == functionFace, face == spaceFace), textSize * 0.66f);
             drawLabel(canvas, label, x, textY + height * 0.34f, maxWidth, height * 0.60f, color, textSize);
         }
     }

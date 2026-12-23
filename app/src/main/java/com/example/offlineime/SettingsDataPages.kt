@@ -210,14 +210,14 @@ internal class SettingsDataPages(private val host: SettingsActivity) {
     private fun addCustomWordControls(parent: LinearLayout) {
         val hint: TextView = host.text("可在这里添加和管理自定义词，保存后供输入时使用。", 14, host.palette().textSecondary)
         parent.addView(hint, LinearLayout.LayoutParams(-1, -2))
-        for (title in arrayOf<String>("添加自定义词", "管理自定义词与学习词", "导入、导出与备份词库")) {
+        for (title in arrayOf<String>("添加自定义词", "管理自定义词与学习词")) {
             val button = Button(host)
             button.setText(title)
             button.setOnClickListener({ v ->
                 host.startActivity(
                     Intent(host, CustomWordManagerActivity::class.java)
                         .putExtra("add", ("添加自定义词" == title))
-                        .putExtra("backup", title.startsWith("导入"))
+
                 )
             })
             parent.addView(button, LinearLayout.LayoutParams(-1, host.dp(48)))

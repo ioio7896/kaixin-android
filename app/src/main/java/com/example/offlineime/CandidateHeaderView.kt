@@ -99,12 +99,10 @@ internal class CandidateHeaderView : FrameLayout {
             item.setMinHeight(
                 (if (expanded) 0 else Math.round(style.barHeight(item.getContext()) * density))
             )
-            val divider: Int =
-                KeyboardTheme.withAlpha(theme.text, (if (theme.isDark) 0x26 else 0x1a))
+            val divider = if (expanded) KeyboardTheme.withAlpha(theme.text, 0x14) else Color.TRANSPARENT
             val pressed: Int = theme.candidatePressedBackground
             val highlight: Int = (if (accent) theme.candidateHighlight else Color.TRANSPARENT)
-            val indicator: Int =
-                (if (accent) KeyboardTheme.withAlpha(theme.accent, 0xc8) else Color.TRANSPARENT)
+            val indicator = Color.TRANSPARENT
             item.setBackground(
                 CandidateCellDrawable(
                     divider,
@@ -206,7 +204,7 @@ internal class CandidateHeaderView : FrameLayout {
     private val anchorPosition = IntArray(2)
     private val syncComposingOverlay: Runnable = Runnable { updateComposingOverlay() }
     private var expandedHeaderTitle: View? = null
-    private var activeComposingReading: String = ""
+    private var activeComposingReading: CharSequence = ""
     private var lastOverlayX: Int = 0
     private var lastOverlayY: Int = 0
     private var lastOverlayWidth: Int = 0
@@ -451,7 +449,7 @@ internal class CandidateHeaderView : FrameLayout {
                 )
             }
         }
-        if (!android.text.TextUtils.equals(composingReading.getText(), activeComposingReading)) {
+        if (composingReading.text != activeComposingReading) {
             composingReading.setText(activeComposingReading)
         }
         val maxWidth: Int = Math.max(dp(80), hostWidth - dp(16))
@@ -528,7 +526,7 @@ internal class CandidateHeaderView : FrameLayout {
     fun showExpandedTitle(
         mode: OfflineImeService.Mode,
         input: String,
-        reading: String,
+        reading: CharSequence,
         count: Int,
         theme: KeyboardTheme,
         heightPx: Int,
@@ -591,7 +589,7 @@ internal class CandidateHeaderView : FrameLayout {
     fun bindCandidates(
         mode: OfflineImeService.Mode,
         input: String,
-        reading: String?,
+        reading: CharSequence?,
         words: List<PinyinDictionary.Entry>,
         candidatePage: Int,
         candidateSurfaceReady: Boolean,

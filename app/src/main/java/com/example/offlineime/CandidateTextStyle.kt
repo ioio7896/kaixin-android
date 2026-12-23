@@ -197,16 +197,23 @@ internal class CandidateTextStyle {
     fun accentFirst(expanded: Boolean): Boolean =
         ((if (expanded) pageFont else barFont)).accentFirst
 
+    private fun effectiveSize(context: Context, expanded: Boolean): Float {
+        if (expanded) return pageFontSp.toFloat()
+        if (!KeyboardPlacement.pad(context)) return barFontSp.toFloat()
+        val p = SettingsRepository.preferences(context)
+        return SettingsRepository.integer(p,"pad_candidate_font", if(p.contains(KEY_BAR_FONT)) barFontSp else 21).toFloat()
+    }
+
     fun applyTextSize(view: TextView, expanded: Boolean) {
         val font: Font = (if (expanded) pageFont else barFont)
-        view.setTextSize(font.unit(), (if (expanded) pageFontSp else barFontSp).toFloat())
+        view.setTextSize(font.unit(), effectiveSize(view.context,expanded))
     }
 
     fun textPx(context: Context, expanded: Boolean): Float {
         val font: Font = (if (expanded) pageFont else barFont)
         return TypedValue.applyDimension(
             font.unit(),
-            (if (expanded) pageFontSp else barFontSp).toFloat(),
+            effectiveSize(context,expanded),
             context.resources.displayMetrics,
         )
     }

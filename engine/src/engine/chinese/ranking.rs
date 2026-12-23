@@ -137,6 +137,32 @@ impl Ranking {
                 }
             }
         }
+        // Keep the first four natural choices. Reserve one later slot for a
+        // daily polyphone or a frequent unfinished reading on crowded keys.
+        // Select before truncation so first-frame and expanded pages agree.
+        if unrestricted && !numeric && g.start == 0 && !exact_single_syllable && list.len() > 4
+            && !list.iter().any(|c| c.tier == TIER_USER && c.consumed == n) {
+            let preferred = |c: &RawCandidate<'_>| {
+                c.consumed == n && c.word_chars == 2 && !c.seq.as_slice().is_empty()
+                    && ((n == 2 && c.tier == TIER_EXACT_SHORT
+                        && matches!(c.word.as_ref(), "行长" | "行家" | "长相"))
+                        || (n >= 4 && c.tier == TIER_PREFIX && c.score >= 9000))
+            };
+            if list.iter().any(preferred) {
+                let current = |a: &RawCandidate<'_>, b: &RawCandidate<'_>| {
+                    a.front.cmp(&b.front).then_with(|| base_rank(a, b))
+                };
+                list.select_nth_unstable_by(4, current);
+                if !list[..4].iter().any(preferred) {
+                    list[..4].sort_unstable_by(current);
+                    for (i, c) in list[..4].iter_mut().enumerate() { c.front = i as u8; }
+                    if let Some(c) = list[4..].iter_mut().filter(|c| preferred(c))
+                        .min_by(|a, b| b.score.cmp(&a.score).then_with(|| base_rank(a, b))) {
+                        c.front = 4;
+                    }
+                }
+            }
+        }
         let rank = |a: &RawCandidate<'_>, b: &RawCandidate<'_>| {
             a.front.cmp(&b.front).then_with(|| base_rank(a,b))
         };

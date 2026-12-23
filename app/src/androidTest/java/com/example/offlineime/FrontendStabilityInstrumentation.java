@@ -839,15 +839,16 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
             });
             test("48_xiaohe_candidate_commit", () -> {
                 preferences.edit().putString("default_layout", "qwerty").putString("pinyin_scheme", "xiaohe")
+                        .putString("sp_layout", "xiaohe").putString("sp_hint", "dynamic")
                         .putBoolean("learn_words", false).commit();
                 fresh(InputType.TYPE_CLASS_TEXT);
                 // Xiaohe key descriptions include the displayed initial or final.
-                for (String key : new String[]{"iao n", "ch/i i", "ang h", "ao c"}) touch(bounds(key), 25, 0);
+                for (String key : new String[]{"iao n", "i i", "ang h", "ao c"}) touch(bounds(key), 25, 0);
                 awaitSelectableWord("你好");
                 click("你好");
                 require("你好".equals(fieldText()), "Xiaohe did not commit the full pair sequence: " + fieldText());
             });
-            test("50_encrypted_snapshot_and_word_backup", () -> {
+            test("50_encrypted_snapshot_and_word_metadata", () -> {
                 Context context = getTargetContext();
                 // Never read or rewrite a real personal store for this test.
                 String name = "snapshot_test_" + java.util.UUID.randomUUID().toString().replace("-", "");
@@ -874,25 +875,8 @@ public final class FrontendStabilityInstrumentation extends Instrumentation {
                 }
 
                 CustomWordStore.Word word = CustomWordStore.validate("你好", "ni hao,ni'hao", "NH，64426", "测试", true, 42L);
-                String json = new JSONObject().put("version", 1).put("words", new JSONArray().put(word.json())).toString();
-                char[] password = "migration-sample".toCharArray();
-                try {
-                    String backup = WordBackup.encrypt(json, password);
-                    require(WordBackup.encrypted(backup), "Missing encrypted backup format");
-                    String restored = WordBackup.decrypt(backup, password);
-                    require(json.equals(restored), "Backup contents changed");
-                    CustomWordStore.Word imported = CustomWordStore.previewImport(restored).get(0);
-                    require(imported.pinned && imported.createdAt == 42L && imported.readings.size() == 1
-                            && imported.aliases.equals(java.util.Arrays.asList("nh", "64426")),
-                            "Import lost word metadata");
-                    password[0] ^= 1;
-                    boolean rejected = false;
-                    try { WordBackup.decrypt(backup, password); }
-                    catch (Exception expected) { rejected = expected instanceof java.security.GeneralSecurityException; }
-                    require(rejected, "Wrong backup password was accepted");
-                } finally {
-                    java.util.Arrays.fill(password, '\0');
-                }
+                require(word.pinned && word.createdAt == 42L && word.readings.size() == 1
+                        && word.aliases.equals(java.util.Arrays.asList("nh", "64426")), "Word metadata changed");
             });
             test("49_encrypted_word_manager", () -> {
                 Context context = getTargetContext();

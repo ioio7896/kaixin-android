@@ -15,6 +15,7 @@ internal class KeyGestures(private val key: KeyButton) {
 
     private inner class Touch(val id: Int, val x: Float, val y: Float, val time: Long) : Runnable {
         var state = State.DOWN
+        var rows = 0
         var steps = 0
         var repeats = 0
         var press: OrderedKeyInput.Press? = null
@@ -40,6 +41,8 @@ internal class KeyGestures(private val key: KeyButton) {
     var holdOnly = false
     var swipeLeft: Runnable? = null
     var swipeRight: Runnable? = null
+    var trackpadVertical: IntConsumer? = null
+    var sensitivity = 12
     var trackpadMove: IntConsumer? = null
     var trackpadSelection: Runnable? = null
     var repeat = false
@@ -152,7 +155,18 @@ internal class KeyGestures(private val key: KeyButton) {
         if (touch.state != State.DOWN && !tracking) return
         val distance = abs(dx)
         when {
-            trackpadMove != null && !tracking && -dy >= key.dp(24) && -dy > distance -> {
+            trackpadVertical != null && (tracking || (distance>=key.dp(20) || abs(dy)>=key.dp(24)) && now-touch.time>=45) -> {
+                beginTrackpad(touch)
+                val steps=(dx/key.dp(sensitivity)).toInt()
+                val rows=(dy/key.dp(sensitivity*2)).toInt()
+                val change=steps-touch.steps
+                val vertical=rows-touch.rows
+                touch.steps=steps
+                touch.rows=rows
+                if(vertical!=0)trackpadVertical?.accept(vertical.coerceIn(-4,4))
+                if(change!=0)trackpadMove?.accept(change)
+            }
+            trackpadMove != null && trackpadVertical==null && !tracking && -dy >= key.dp(24) && -dy > distance -> {
                 beginTrackpad(touch)
                 trackpadSelection?.run()
             }
@@ -193,7 +207,7 @@ internal class KeyGestures(private val key: KeyButton) {
             val tips = context.getSharedPreferences("gesture_tips", Context.MODE_PRIVATE)
             if (!tips.getBoolean("trackpad", false)) {
                 tips.edit().putBoolean("trackpad", true).apply()
-                Toast.makeText(context, "左右滑动移动光标，上滑切换选择；编辑面板也可使用方向键", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, if(trackpadVertical!=null)"四向滑动移动光标，双指切换选择" else "左右滑动移动光标，上滑切换选择；编辑面板也可使用方向键", Toast.LENGTH_LONG).show()
             }
         }
         key.removeCallbacks(touch)

@@ -153,6 +153,41 @@ class DictionaryMigrationTest {
         }
     }
 
+    @Test fun layoutRoundTripsIncludeHintsAndOffsets() {
+        assertEquals("hk",DoubleLayout.ziran.encode("hao"))
+        assertEquals("vd",DoubleLayout.ziran.encode("zhuang"))
+        assertEquals("ai",DoubleLayout.ziran.encode("ai"))
+        for (scheme in listOf(DoubleLayout.xiaohe, DoubleLayout.ziran, DoubleLayout(DoubleLayout.alphabet.reversed()))) {
+            val input = ShuangpinInput().apply { layout = scheme }
+            for (s in NativeEngine.standard()) {
+                val keys = scheme.encode(s)
+                if (keys.isEmpty()) continue
+                assertTrue(s, scheme.hint(keys).isNotEmpty())
+                assertTrue(s, s in scheme.choices(keys))
+                val raw = "n'" + keys
+                assertTrue(s,input.select(raw,2,4,s))
+                assertEquals(s,input.segments(raw,"").last().reading)
+                assertTrue(input.constraint(raw).endsWith("=2,4,$s"))
+            }
+        }
+    }
+
+    @Test fun doubleFallbackUsesActualDictionaryAndOriginalOffsets() {
+        val handle = open()
+        try {
+            for ((raw,search) in listOf(
+                "nih" to DoubleSearch(DoubleLayout.xiaohe,true,false,null),
+                "nic" to DoubleSearch(DoubleLayout.xiaohe,false,true,null),
+                "nihx" to DoubleSearch(DoubleLayout.xiaohe,false,false,intArrayOf(3,'c'.code,1))
+            )) {
+                val result = search.augment(raw,LookupResult(emptyList(),false),24) { constraint ->
+                    CandidateCodec.decode(NativeEngine.query(handle,0,raw,constraint,"","",0,12,null,"",0L),raw.length)
+                }
+                assertTrue("$raw ${result.entries.map { it.word }}",result.entries.any { it.word == "你好" && it.consumedLength == raw.length })
+            }
+        } finally { NativeEngine.close(handle) }
+    }
+
     @Test fun everyEncodableStandardSyllableCanBeSelectedAndDecoded() {
         for (syllable in NativeEngine.standard()) {
             val code = ShuangpinInput.encode(syllable)

@@ -241,7 +241,7 @@ internal class SelectionEditController {
         if (connection != null) sendModified(connection, code, KeyEvent.META_CTRL_ON)
     }
 
-    private fun sendModified(connection: InputConnection, code: Int, meta: Int) {
+    fun sendModified(connection: InputConnection, code: Int, meta: Int) {
         val now = SystemClock.uptimeMillis()
         connection.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, meta))
         connection.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0, meta))

@@ -169,7 +169,7 @@ internal class KeyFace(private val key: KeyButton, private val hintColor: Int) {
         primary.fitHeight(height - key.dp(10))
         if (KeyButton.isOpticalPunctuation(main)) opticalCenter(main) else center(primary)
         if (hint.isNotEmpty()) {
-            hintSize = px(9.5f)
+            hintSize = px(if (key.palette.tablet) 12f else 10f)
             secondary.textSize = hintSize
             secondary.getFontMetrics(hintMetrics)
             hintX = width - 4.5f * density

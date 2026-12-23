@@ -119,7 +119,7 @@ internal class SettingsNavigator {
                 state.getString(SECTION),
                 state.getString("open_section"),
             )
-        if (saved == null) {
+        if (saved == null || saved == SettingsSections.PAD && !KeyboardPlacement.pad(activity)) {
             if (twoPane) show(SettingsSections.APPEARANCE, 0) else scrollToAfterLayout(homeScroll)
         } else {
             show(saved, state.getInt(DETAIL_SCROLL, state.getInt("detail_scroll_y", 0)))

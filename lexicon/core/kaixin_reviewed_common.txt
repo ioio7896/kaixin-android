@@ -40,3 +40,787 @@
 感谢配合	gan xie pei he	8200
 工作安排	gong zuo an pai	8400
 学习资料	xue xi zi liao	8000
+取餐码	qu can ma	9800
+一人食	yi ren shi	9600
+下饭菜	xia fan cai	9600
+提前点单	ti qian dian dan	9600
+半糖去冰	ban tang qu bing	9400
+别放香菜	bie fang xiang cai	9600
+不用餐具	bu yong can ju	9600
+外卖放门口	wai mai fang men kou	9600
+燕麦奶拿铁	yan mai nai na tie	9200
+番茄牛腩饭	fan qie niu nan fan	9200
+运单号	yun dan hao	9800
+代收点	dai shou dian	9600
+放前台	fang qian tai	9600
+驿站取件	yi zhan qu jian	9600
+扫码开柜	sao ma kai gui	9400
+上门揽收	shang men lan shou	9400
+送货上楼	song huo shang lou	9600
+快递取件码	kuai di qu jian ma	9600
+到了打电话	dao le da dian hua	9600
+帮我拿快递	bang wo na kuai di	9600
+券后价	quan hou jia	9800
+补差价	bu cha jia	9600
+凑单品	cou dan pin	9200
+先用后付	xian yong hou fu	9600
+申请价保	shen qing jia bao	9600
+同城自提	tong cheng zi ti	9600
+尺码偏小	chi ma pian xiao	9400
+可以包邮吗	ke yi bao you ma	9600
+还有现货吗	hai you xian huo ma	9600
+退货运费险	tui huo yun fei xian	9400
+上车点	shang che dian	9800
+挪车码	nuo che ma	9600
+换乘站	huan cheng zhan	9600
+扫码乘车	sao ma cheng che	9600
+错峰通勤	cuo feng tong qin	9400
+反向寻车	fan xiang xun che	9200
+司机到了	si ji dao le	9600
+我在地铁上	wo zai di tie shang	9800
+路上有点堵	lu shang you dian du	9600
+高铁检票口	gao tie jian piao kou	9400
+碰个面	peng ge mian	9400
+几点到	ji dian dao	9600
+来接我	lai jie wo	9600
+发个定位	fa ge ding wei	9800
+老地方见	lao di fang jian	9600
+帮我占座	bang wo zhan zuo	9400
+回头再约	hui tou zai yue	9400
+你到哪儿了	ni dao na er le	9600
+地铁口等你	di tie kou deng ni	9400
+到家说一声	dao jia shuo yi sheng	9800
+发原图	fa yuan tu	9800
+群接龙	qun jie long	9600
+蹲后续	dun hou xu	9400
+发个链接	fa ge lian jie	9800
+分组可见	fen zu ke jian	9600
+倍速播放	bei su bo fang	9400
+稍后再看	shao hou zai kan	9400
+消息免打扰	xiao xi mian da rao	9600
+朋友圈文案	peng you quan wen an	9400
+语音听不清	yu yin ting bu qing	9400
+业主群	ye zhu qun	9800
+插线板	cha xian ban	9600
+晒被子	shai bei zi	9400
+上门保洁	shang men bao jie	9600
+小区团购	xiao qu tuan gou	9400
+接娃放学	jie wa fang xue	9400
+上门喂猫	shang men wei mao	9400
+回家吃饭吗	hui jia chi fan ma	9600
+记得带钥匙	ji de dai yao shi	9400
+空气循环扇	kong qi xun huan shan	9200
+补打卡	bu da ka	9800
+调个班	tiao ge ban	9600
+赶早八	gan zao ba	9400
+申请调休	shen qing tiao xiu	9600
+线上开会	xian shang kai hui	9400
+午休时间	wu xiu shi jian	9600
+课后托管	ke hou tuo guan	9400
+我还在开会	wo hai zai kai hui	9600
+文件收到了	wen jian shou dao le	9600
+作业交了吗	zuo ye jiao le ma	9400
+候诊区	hou zhen qu	9400
+取号机	qu hao ji	9600
+缴费单	jiao fei dan	9600
+预约体检	yu yue ti jian	9400
+扫码报到	sao ma bao dao	9400
+门诊缴费	men zhen jiao fei	9600
+复诊开药	fu zhen kai yao	9200
+电子社保卡	dian zi she bao ka	9800
+体检报告单	ti jian bao gao dan	9600
+自助挂号机	zi zhu gua hao ji	9400
+听播客	ting bo ke	9400
+逛夜市	guang ye shi	9400
+早鸟票	zao niao piao	9800
+周末市集	zhou mo shi ji	9400
+拍照机位	pai zhao ji wei	9200
+开票提醒	kai piao ti xing	9400
+错峰出游	cuo feng chu you	9400
+羽毛球搭子	yu mao qiu da zi	9200
+遛娃好去处	liu wa hao qu chu	9400
+一起去看展	yi qi qu kan zhan	9400
+小份菜	xiao fen cai	9400
+拼好饭	pin hao fan	9400
+取餐口	qu can kou	9600
+麻辣拌	ma la ban	9400
+拼个单	pin ge dan	9400
+配送费	pei song fei	9800
+到店取餐	dao dian qu can	9600
+双人套餐	shuang ren tao can	9600
+免配送费	mian pei song fei	9600
+少油少辣	shao you shao la	9400
+加份米饭	jia fen mi fan	9400
+餐具自取	can ju zi qu	9400
+加双筷子	jia shuang kuai zi	9400
+帮我带饭	bang wo dai fan	9600
+一次性餐具	yi ci xing can ju	9600
+辣椒单独放	la jiao dan du fang	9400
+米饭多一点	mi fan duo yi dian	9400
+一人食套餐	yi ren shi tao can	9200
+酱料单独装	jiang liao dan du zhuang	9400
+外卖取餐柜	wai mai qu can gui	9400
+零卡糖	ling ka tang	9400
+生椰乳	sheng ye ru	9200
+自带杯	zi dai bei	9400
+牛乳茶	niu ru cha	9400
+去奶盖	qu nai gai	9200
+三分甜	san fen tian	9400
+低因咖啡	di yin ka fei	9200
+双倍浓缩	shuang bei nong suo	9200
+少糖少冰	shao tang shao bing	9600
+无糖去冰	wu tang qu bing	9600
+鸳鸯奶茶	yuan yang nai cha	9400
+咖啡续杯	ka fei xu bei	9400
+奶茶加料	nai cha jia liao	9400
+厚切酸奶	hou qie suan nai	9200
+无糖冰美式	wu tang bing mei shi	9400
+加一份浓缩	jia yi fen nong suo	9200
+少冰三分糖	shao bing san fen tang	9400
+冰块少一点	bing kuai shao yi dian	9400
+鲜榨西瓜汁	xian zha xi gua zhi	9400
+无蔗糖酸奶	wu zhe tang suan nai	9200
+取货码	qu huo ma	9800
+开柜码	kai gui ma	9400
+退货码	tui huo ma	9600
+到付件	dao fu jian	9600
+快递架	kuai di jia	9400
+发顺丰	fa shun feng	9400
+驿站代收	yi zhan dai shou	9400
+别放驿站	bie fang yi zhan	9400
+合并包裹	he bing bao guo	9400
+放门卫室	fang men wei shi	9600
+取件超时	qu jian chao shi	9400
+代取快递	dai qu kuai di	9600
+包装破损	bao zhuang po sun	9600
+拆个快递	chai ge kuai di	9400
+收件人电话	shou jian ren dian hua	9800
+退回寄件人	tui hui ji jian ren	9400
+上门取件码	shang men qu jian ma	9400
+我下楼去拿	wo xia lou qu na	9400
+放到快递柜	fang dao kuai di gui	9400
+麻烦送上楼	ma fan song shang lou	9600
+运费券	yun fei quan	9600
+包邮价	bao you jia	9400
+付尾款	fu wei kuan	9600
+蹲补货	dun bu huo	9200
+预售款	yu shou kuan	9400
+可小刀	ke xiao dao	9200
+到货提醒	dao huo ti xing	9800
+一件包邮	yi jian bao you	9400
+七天价保	qi tian jia bao	9200
+跨店满减	kua dian man jian	9600
+换个尺码	huan ge chi ma	9600
+顺丰包邮	shun feng bao you	9400
+同款链接	tong kuan lian jie	9400
+退货包邮	tui huo bao you	9600
+无门槛红包	wu men kan hong bao	9400
+有大一码吗	you da yi ma ma	9200
+啥时候发货	sha shi hou fa huo	9400
+能退差价吗	neng tui cha jia ma	9400
+同城可自提	tong cheng ke zi ti	9400
+还有优惠吗	hai you you hui ma	9600
+还车点	huan che dian	9600
+打车券	da che quan	9400
+停车券	ting che quan	9600
+临停区	lin ting qu	9400
+拼车群	pin che qun	9400
+下车点	xia che dian	9600
+扫码还车	sao ma huan che	9400
+地库入口	di ku ru kou	9400
+临时停车	lin shi ting che	9600
+地铁安检	di tie an jian	9600
+定点还车	ding dian huan che	9400
+路边上车	lu bian shang che	9400
+定位不准	ding wei bu zhun	9400
+扫码挪车	sao ma nuo che	9400
+我在路对面	wo zai lu dui mian	9600
+停车场入口	ting che chang ru kou	9600
+地铁出站口	di tie chu zhan kou	9400
+到哪一站了	dao na yi zhan le	9400
+停车缴费码	ting che jiao fei ma	9200
+地铁没信号	di tie mei xin hao	9400
+门口见	men kou jian	9600
+到家没	dao jia mei	9600
+几点见	ji dian jian	9600
+路上呢	lu shang ne	9400
+几号门	ji hao men	9400
+到哪啦	dao na la	9400
+共享位置	gong xiang wei zhi	9800
+到了喊我	dao le han wo	9600
+楼下等你	lou xia deng ni	9600
+我先排队	wo xian pai dui	9400
+定个时间	ding ge shi jian	9400
+我去找你	wo qu zhao ni	9600
+出发了没	chu fa le mei	9400
+你先点菜	ni xian dian cai	9400
+我在门口等	wo zai men kou deng	9600
+我过去找你	wo guo qu zhao ni	9400
+咱们几点见	zan men ji dian jian	9400
+我去接你吧	wo qu jie ni ba	9400
+我刚出地铁	wo gang chu di tie	9400
+我在停车场	wo zai ting che chang	9400
+求链接	qiu lian jie	9600
+开热点	kai re dian	9600
+发群里	fa qun li	9600
+发截图	fa jie tu	9600
+刷短剧	shua duan ju	9400
+点个赞	dian ge zan	9400
+置顶聊天	zhi ding liao tian	9600
+同款滤镜	tong kuan lv jing	9200
+后台播放	hou tai bo fang	9400
+看下私信	kan xia si xin	9400
+扫码加群	sao ma jia qun	9600
+一键投屏	yi jian tou ping	9600
+实况照片	shi kuang zhao pian	9400
+照片去重	zhao pian qu chong	9200
+手机快没电	shou ji kuai mei dian	9800
+把链接发我	ba lian jie fa wo	9600
+朋友圈封面	peng you quan feng mian	9600
+我发错群了	wo fa cuo qun le	9400
+我开个热点	wo kai ge re dian	9400
+表情包合集	biao qing bao he ji	9400
+门禁码	men jin ma	9600
+访客码	fang ke ma	9400
+洗碗块	xi wan kuai	9200
+除湿盒	chu shi he	9200
+换被套	huan bei tao	9400
+密封夹	mi feng jia	9400
+宽带续费	kuan dai xu fei	9600
+上门开锁	shang men kai suo	9600
+开窗通风	kai chuang tong feng	9600
+地漏反味	di lou fan wei	9200
+除湿模式	chu shi mo shi	9400
+家里停水	jia li ting shui	9400
+燃气充值	ran qi chong zhi	9400
+收纳推车	shou na tui che	9200
+手机充电线	shou ji chong dian xian	9600
+燃气报警器	ran qi bao jing qi	9400
+自动喂食器	zi dong wei shi qi	9200
+折叠晾衣架	zhe die liang yi jia	9200
+真空压缩袋	zhen kong ya suo dai	9200
+记得收衣服	ji de shou yi fu	9400
+调休单	tiao xiu dan	9400
+签到表	qian dao biao	9600
+午休了	wu xiu le	9400
+报销表	bao xiao biao	9400
+搭把手	da ba shou	9400
+交接单	jiao jie dan	9400
+临时换班	lin shi huan ban	9600
+打卡异常	da ka yi chang	9400
+稍后回复	shao hou hui fu	9600
+群里同步	qun li tong bu	9400
+请假审批	qing jia shen pi	9600
+开个短会	kai ge duan hui	9400
+共享日历	gong xiang ri li	9400
+排班调整	pai ban tiao zheng	9400
+今天不加班	jin tian bu jia ban	9600
+会议号发我	hui yi hao fa wo	9200
+下午请个假	xia wu qing ge jia	9400
+电子工作证	dian zi gong zuo zheng	9200
+先发电子版	xian fa dian zi ban	9400
+今天要值班	jin tian yao zhi ban	9400
+护学岗	hu xue gang	9200
+家委群	jia wei qun	9200
+放学没	fang xue mei	9400
+错题集	cuo ti ji	9800
+托管费	tuo guan fei	9400
+午托班	wu tuo ban	9400
+家长接龙	jia zhang jie long	9400
+家校通知	jia xiao tong zhi	9600
+作业打卡	zuo ye da ka	9600
+校服尺码	xiao fu chi ma	9200
+接龙报名	jie long bao ming	9600
+接娃时间	jie wa shi jian	9400
+课表冲突	ke biao chong tu	9200
+校园配餐	xiao yuan pei can	9200
+家长开放日	jia zhang kai fang ri	9600
+今天谁接娃	jin tian shei jie wa	9400
+放学来接我	fang xue lai jie wo	9400
+家校联系本	jia xiao lian xi ben	9200
+在家上网课	zai jia shang wang ke	9400
+校服订购单	xiao fu ding gou dan	9200
+挂号单	gua hao dan	9600
+查报告	cha bao gao	9600
+复诊号	fu zhen hao	9400
+叫号屏	jiao hao ping	9200
+接种证	jie zhong zheng	9400
+缴费码	jiao fei ma	9400
+线上复诊	xian shang fu zhen	9600
+自助挂号	zi zhu gua hao	9600
+预约改期	yu yue gai qi	9400
+预约取号	yu yue qu hao	9600
+门诊取药	men zhen qu yao	9400
+候补挂号	hou bu gua hao	9200
+诊间缴费	zhen jian jiao fei	9200
+预约看牙	yu yue kan ya	9400
+自助缴费机	zi zhu jiao fei ji	9600
+医保卡余额	yi bao ka yu e	9400
+医院公众号	yi yuan gong zhong hao	9600
+门诊取药处	men zhen qu yao chu	9200
+电子健康卡	dian zi jian kang ka	9400
+医院小程序	yi yuan xiao cheng xu	9400
+逛市集	guang shi ji	9400
+看日落	kan ri luo	9400
+找搭子	zhao da zi	9600
+下饭剧	xia fan ju	9400
+观影券	guan ying quan	9200
+取票码	qu piao ma	9600
+免费看展	mian fei kan zhan	9400
+饭后散步	fan hou san bu	9600
+免费入场	mian fei ru chang	9600
+河边野餐	he bian ye can	9200
+短剧全集	duan ju quan ji	9400
+逛吃逛吃	guang chi guang chi	9200
+提前订座	ti qian ding zuo	9400
+电影散场	dian ying san chang	9400
+周末约个饭	zhou mo yue ge fan	9400
+周末去哪里	zhou mo qu na li	9400
+一起去露营	yi qi qu lu ying	9400
+饭后走一走	fan hou zou yi zou	9400
+周末逛公园	zhou mo guang gong yuan	9400
+演出早鸟票	yan chu zao niao piao	9200
+行李秤	xing li cheng	9200
+行李牌	xing li pai	9400
+房卡套	fang ka tao	9200
+托运费	tuo yun fei	9400
+接驳点	jie bo dian	9200
+寄存柜	ji cun gui	9600
+寄存行李	ji cun xing li	9600
+自助入住	zi zhu ru zhu	9400
+自助值机	zi zhu zhi ji	9600
+连住优惠	lian zhu you hui	9200
+行李直挂	xing li zhi gua	9200
+靠窗座位	kao chuang zuo wei	9600
+不含早餐	bu han zao can	9400
+客房送餐	ke fang song can	9400
+行李寄存柜	xing li ji cun gui	9600
+机场接驳车	ji chang jie bo che	9200
+酒店接送机	jiu dian jie song ji	9200
+高铁换乘站	gao tie huan cheng zhan	9200
+周边短途游	zhou bian duan tu you	9400
+可以寄存吗	ke yi ji cun ma	9400
+骑行道	qi xing dao	9400
+徒步群	tu bu qun	9200
+露营椅	lu ying yi	9200
+球搭子	qiu da zi	9200
+拉伸课	la shen ke	9200
+羽球馆	yu qiu guan	9200
+徒步搭子	tu bu da zi	9200
+健身打卡	jian shen da ka	9600
+场馆预约	chang guan yu yue	9600
+周末约球	zhou mo yue qiu	9400
+骑行路线	qi xing lu xian	9400
+智能跳绳	zhi neng tiao sheng	9200
+夜跑路线	ye pao lu xian	9400
+健身次卡	jian shen ci ka	9200
+周末去爬山	zhou mo qu pa shan	9400
+一起打个球	yi qi da ge qiu	9600
+运动前热身	yun dong qian re shen	9400
+跑步训练营	pao bu xun lian ying	9200
+下楼走一圈	xia lou zou yi quan	9400
+健身体验课	jian shen ti yan ke	9200
+鸡蛋液	ji dan ye	9400
+轻食碗	qing shi wan	9200
+熟食柜	shu shi gui	9400
+沥水筐	li shui kuang	9200
+切丝器	qie si qi	9200
+散养蛋	san yang dan	9400
+冷藏保鲜	leng cang bao xian	9400
+提前解冻	ti qian jie dong	9400
+一周菜谱	yi zhou cai pu	9400
+净菜配送	jing cai pei song	9400
+送菜到家	song cai dao jia	9400
+每日鲜奶	mei ri xian nai	9200
+不粘炒锅	bu zhan chao guo	9400
+水果拼盘	shui guo pin pan	9400
+一次性手套	yi ci xing shou tao	9600
+今晚吃什么	jin wan chi shen me	9600
+少放一点盐	shao fang yi dian yan	9400
+微波炉加热	wei bo lu jia re	9600
+冷藏保鲜袋	leng cang bao xian dai	9400
+油醋汁沙拉	you cu zhi sha la	9200
+高铁站	gao tie zhan	9300
+地铁口	di tie kou	9200
+手机壳	shou ji ke	9000
+快递费	kuai di fei	9000
+开户行	kai hu hang	9000
+收件人	shou jian ren	8900
+班级群	ban ji qun	8800
+出站口	chu zhan kou	8800
+车钥匙	che yao shi	8700
+物业费	wu ye fei	8700
+退烧药	tui shao yao	8600
+钢化膜	gang hua mo	8500
+充电口	chong dian kou	8500
+检票口	jian piao kou	8500
+门禁卡	men jin ka	8500
+奶茶店	nai cha dian	8500
+健康证	jian kang zheng	8500
+社保局	she bao ju	8500
+洗衣液	xi yi ye	8400
+燃气费	ran qi fei	8300
+行驶证	xing shi zheng	8300
+体温计	ti wen ji	8300
+交警队	jiao jing dui	8300
+单元门	dan yuan men	8200
+考勤表	kao qin biao	8200
+洗洁精	xi jie jing	8200
+消炎药	xiao yan yao	8200
+还款日	huan kuan ri	8100
+外卖柜	wai mai gui	8000
+湿纸巾	shi zhi jin	8000
+水果店	shui guo dian	8000
+急诊科	ji zhen ke	8000
+住院费	zhu yuan fei	8000
+住院部	zhu yuan bu	7900
+宽带费	kuan dai fei	7800
+派送中	pai song zhong	7800
+候车厅	hou che ting	7800
+鼠标垫	shu biao dian	7800
+收件箱	shou jian xiang	7800
+晾衣架	liang yi jia	7800
+收银台	shou yin tai	7800
+房租费	fang zu fei	7600
+洗车店	xi che dian	7600
+护发素	hu fa su	7600
+送餐员	song can yuan	7300
+键盘膜	jian pan mo	6500
+加湿机	jia shi ji	6500
+个人简历	ge ren jian li	9300
+具体位置	ju ti wei zhi	9200
+小区门口	xiao qu men kou	9100
+详细地址	xiang xi di zhi	9100
+家庭住址	jia ting zhu zhi	9000
+登录密码	deng lu mi ma	9000
+微信头像	wei xin tou xiang	8900
+微信好友	wei xin hao you	8900
+无线耳机	wu xian er ji	8800
+地下车库	di xia che ku	8800
+平板电脑	ping ban dian nao	8800
+邮箱地址	you xiang di zhi	8800
+收件地址	shou jian di zhi	8800
+电子邮箱	dian zi you xiang	8700
+银行流水	yin hang liu shui	8700
+微信收款	wei xin shou kuan	8600
+骚扰电话	sao rao dian hua	8500
+快递小哥	kuai di xiao ge	8500
+外卖小哥	wai mai xiao ge	8500
+手机支架	shou ji zhi jia	8300
+台式电脑	tai shi dian nao	8200
+电脑桌面	dian nao zhuo mian	8200
+陌生号码	mo sheng hao ma	8200
+不动产证	bu dong chan zheng	8100
+高速路口	gao su lu kou	8100
+抽油烟机	chou you yan ji	8000
+诊断证明	zhen duan zheng ming	8000
+降噪耳机	jiang zao er ji	7900
+充电插头	chong dian cha tou	7800
+身份证号码	shen fen zheng hao ma	9600
+短信验证码	duan xin yan zheng ma	9500
+手机验证码	shou ji yan zheng ma	9300
+身份证原件	shen fen zheng yuan jian	8900
+支付宝账号	zhi fu bao zhang hao	8800
+录取通知书	lu qu tong zhi shu	8800
+任务管理器	ren wu guan li qi	8500
+地下停车场	di xia ting che chang	8500
+电动自行车	dian dong zi xing che	8500
+微信朋友圈	wei xin peng you quan	8500
+信用卡还款	xin yong ka huan kuan	8100
+幼儿园老师	you er yuan lao shi	8000
+身份证复印件	shen fen zheng fu yin jian	9200
+恢复出厂设置	hui fu chu chang she zhi	8200
+政务服务中心	zheng wu fu wu zhong xin	7900
+电梯口	dian ti kou	9100
+证件照	zheng jian zhao	9000
+送货单	song huo dan	8600
+发货单	fa huo dan	8500
+充电盒	chong dian he	8300
+烧水壶	shao shui hu	8200
+高速费	gao su fei	8200
+办公椅	ban gong yi	8200
+热水壶	re shui hu	8200
+耳机线	er ji xian	8200
+经办人	jing ban ren	8200
+耳机孔	er ji kong	8100
+指甲刀	zhi jia dao	8100
+指甲剪	zhi jia jian	8100
+洗脸巾	xi lian jin	8100
+玻璃膜	bo li mo	8000
+转接线	zhuan jie xian	8000
+眼镜盒	yan jing he	7900
+洗发露	xi fa lu	7900
+签字笔	qian zi bi	7800
+电热毯	dian re tan	7800
+工号牌	gong hao pai	7600
+枕头套	zhen tou tao	7600
+马桶盖	ma tong gai	7600
+牙刷杯	ya shua bei	7500
+面膜纸	mian mo zhi	7300
+无线充电	wu xian chong dian	8800
+毕业证书	bi ye zheng shu	8800
+开会时间	kai hui shi jian	8700
+超市门口	chao shi men kou	8600
+一寸照片	yi cun zhao pian	8500
+学历证书	xue li zheng shu	8500
+学位证书	xue wei zheng shu	8500
+住房贷款	zhu fang dai kuan	8400
+资格证书	zi ge zheng shu	8400
+床上用品	chuang shang yong pin	8200
+充电电池	chong dian dian chi	7800
+身份证照片	shen fen zheng zhao pian	9400
+手机充电器	shou ji chong dian qi	9200
+公务员考试	gong wu yuan kao shi	8900
+电源适配器	dian yuan shi pei qi	8800
+社会保障卡	she hui bao zhang ka	8800
+法定代表人	fa ding dai biao ren	8800
+无线充电器	wu xian chong dian qi	8600
+电视遥控器	dian shi yao kong qi	8500
+一次性口罩	yi ci xing kou zhao	8500
+一次性筷子	yi ci xing kuai zi	8500
+出租车司机	chu zu che si ji	8300
+网约车司机	wang yue che si ji	8200
+扫一扫	sao yi sao	9600
+请假单	qing jia dan	8600
+病历本	bing li ben	8100
+保温壶	bao wen hu	8000
+拖线板	tuo xian ban	8000
+门钥匙	men yao shi	8000
+输液室	shu ye shi	8000
+护士站	hu shi zhan	8000
+湿巾纸	shi jin zhi	7900
+洗衣皂	xi yi zao	7700
+体温枪	ti wen qiang	7700
+水杯子	shui bei zi	4500
+聊天截图	liao tian jie tu	9200
+找回密码	zhao hui mi ma	9200
+真实姓名	zhen shi xing ming	9200
+证件号码	zheng jian hao ma	9200
+微信群里	wei xin qun li	9100
+微信聊天	wei xin liao tian	9000
+出厂设置	chu chang she zhi	8800
+有效证件	you xiao zheng jian	8800
+桌面图标	zhuo mian tu biao	8700
+动态壁纸	dong tai bi zhi	8600
+电源插座	dian yuan cha zuo	8300
+电源插头	dian yuan cha tou	8300
+门禁系统	men jin xi tong	8300
+头像图片	tou xiang tu pian	7900
+止咳糖浆	zhi ke tang jiang	7900
+微信收款码	wei xin shou kuan ma	9300
+绑定银行卡	bang ding yin hang ka	9000
+无线局域网	wu xian ju yu wang	8500
+妇幼保健院	fu you bao jian yuan	8500
+电动剃须刀	dian dong ti xu dao	8200
+一次性杯子	yi ci xing bei zi	8200
+移动营业厅	yi dong ying ye ting	8100
+卫生服务中心	wei sheng fu wu zhong xin	8200
+核酸检测报告	he suan jian ce bao gao	4500
+群消息	qun xiao xi	9400
+群公告	qun gong gao	9300
+扫描件	sao miao jian	9100
+打车费	da che fei	9100
+群名称	qun ming cheng	8900
+群昵称	qun ni cheng	8900
+充电费	chong dian fei	8700
+电子档	dian zi dang	8600
+配送员	pei song yuan	8500
+采购单	cai gou dan	8300
+乘车人	cheng che ren	8300
+纸巾盒	zhi jin he	7900
+车票钱	che piao qian	7800
+纸箱子	zhi xiang zi	7700
+修正带	xiu zheng dai	7600
+雨刮片	yu gua pian	7600
+群二维码	qun er wei ma	9200
+发货地址	fa huo di zhi	9200
+工作群里	gong zuo qun li	9000
+招聘信息	zhao pin xin xi	8900
+周末双休	zhou mo shuang xiu	8800
+辞职报告	ci zhi bao gao	8600
+出租车费	chu zu che fei	8200
+行驶里程	xing shi li cheng	7900
+人行天桥	ren xing tian qiao	7800
+法定节假日	fa ding jie jia ri	9100
+增值税发票	zeng zhi shui fa piao	9100
+周一到周五	zhou yi dao zhou wu	9000
+收款人姓名	shou kuan ren xing ming	9000
+使用说明书	shi yong shuo ming shu	8800
+车载充电器	che zai chong dian qi	8300
+喷墨打印机	pen mo da yin ji	7800
+另存为	ling cun wei	9600
+空格键	kong ge jian	9400
+电脑版	dian nao ban	9400
+回车键	hui che jian	9400
+搜索框	sou suo kuang	9300
+网页版	wang ye ban	9300
+候选框	hou xuan kuang	9300
+原文件	yuan wen jian	9300
+单元格	dan yuan ge	9200
+书签栏	shu qian lan	9200
+删除键	shan chu jian	9000
+候选栏	hou xuan lan	9000
+依赖包	yi lai bao	9000
+提示词	ti shi ci	9000
+小键盘	xiao jian pan	8900
+系统盘	xi tong pan	8900
+桌面版	zhuo mian ban	8900
+启动项	qi dong xiang	8800
+翻页键	fan ye jian	8800
+模糊音	mo hu yin	8800
+菜单栏	cai dan lan	8800
+方向键	fang xiang jian	8800
+地址栏	di zhi lan	8800
+软键盘	ruan jian pan	8700
+刷新率	shua xin lv	8700
+工作表	gong zuo biao	8700
+分页符	fen ye fu	8700
+智能体	zhi neng ti	8700
+多模态	duo mo tai	8700
+扩展坞	kuo zhan wu	8700
+长文本	chang wen ben	8700
+文生图	wen sheng tu	8700
+图生图	tu sheng tu	8700
+免安装	mian an zhuang	8500
+粘贴板	zhan tie ban	8500
+行间距	hang jian ju	8500
+标题栏	biao ti lan	8300
+复制粘贴	fu zhi zhan tie	9600
+截图识字	jie tu shi zi	9500
+快捷方式	kuai jie fang shi	9500
+扫码登录	sao ma deng lu	9400
+鼠标右键	shu biao you jian	9300
+远程控制	yuan cheng kong zhi	9300
+安装目录	an zhuang mu lu	9300
+用户词库	yong hu ci ku	9300
+解压密码	jie ya mi ma	9300
+文件传输	wen jian chuan shu	9300
+控制面板	kong zhi mian ban	9300
+保存路径	bao cun lu jing	9200
+远程桌面	yuan cheng zhuo mian	9200
+开机自启	kai ji zi qi	9200
+中英切换	zhong ying qie huan	9200
+提取文字	ti qu wen zi	9200
+字体大小	zi ti da xiao	9200
+打印一份	da yin yi fen	9200
+压缩文件	ya suo wen jian	9200
+切换账号	qie huan zhang hao	9200
+清除缓存	qing chu huan cun	9200
+无痕浏览	wu hen liu lan	9200
+导出表格	dao chu biao ge	9200
+表格公式	biao ge gong shi	9200
+共享链接	gong xiang lian jie	9200
+生成图片	sheng cheng tu pian	9200
+访问权限	fang wen quan xian	9100
+导入词库	dao ru ci ku	9100
+打印文件	da yin wen jian	9100
+双面打印	shuang mian da yin	9100
+内存不足	nei cun bu zu	9100
+鼠标左键	shu biao zuo jian	9000
+远程协助	yuan cheng xie zhu	9000
+下载路径	xia zai lu jing	9000
+检查更新	jian cha geng xin	9000
+新建文档	xin jian wen dang	9000
+打印设置	da yin she zhi	9000
+自动更新	zi dong geng xin	9000
+退出登录	tui chu deng lu	9000
+插入表格	cha ru biao ge	9000
+自动换行	zi dong huan hang	9000
+冻结首行	dong jie shou hang	9000
+文档编辑	wen dang bian ji	9000
+查找替换	cha zhao ti huan	9000
+项目目录	xiang mu mu lu	9000
+运行环境	yun xing huan jing	9000
+提交代码	ti jiao dai ma	9000
+智能助手	zhi neng zhu shou	9000
+文本生成	wen ben sheng cheng	9000
+代码补全	dai ma bu quan	9000
+数字键盘	shu zi jian pan	8900
+远程操作	yuan cheng cao zuo	8900
+下载目录	xia zai mu lu	8900
+连接超时	lian jie chao shi	8900
+传输助手	chuan shu zhu shou	8900
+默认设置	mo ren she zhi	8900
+磁盘空间	ci pan kong jian	8800
+页面设置	ye mian she zhi	8800
+电脑系统	dian nao xi tong	8800
+彩色打印	cai se da yin	8700
+文件大小	wen jian da xiao	8700
+任务视图	ren wu shi tu	8700
+虚拟桌面	xu ni zhuo mian	8700
+屏幕缩放	ping mu suo fang	8700
+系统还原	xi tong huan yuan	8700
+扩展程序	kuo zhan cheng xu	8700
+隐私窗口	yin si chuang kou	8700
+缩放比例	suo fang bi li	8700
+页眉页脚	ye mei ye jiao	8700
+打印区域	da yin qu yu	8700
+自动求和	zi dong qiu he	8700
+图表标题	tu biao biao ti	8700
+代码片段	dai ma pian duan	8700
+编译错误	bian yi cuo wu	8700
+报错信息	bao cuo xin xi	8700
+运行日志	yun xing ri zhi	8700
+接口地址	jie kou di zhi	8700
+编译通过	bian yi tong guo	8700
+测试用例	ce shi yong li	8700
+拉取代码	la qu dai ma	8700
+合并分支	he bing fen zhi	8700
+显卡驱动	xian ka qu dong	8700
+高刷新率	gao shua xin lv	8700
+本地部署	ben di bu shu	8700
+对话模型	dui hua mo xing	8700
+语音合成	yu yin he cheng	8700
+智能问答	zhi neng wen da	8700
+知识检索	zhi shi jian suo	8700
+代码助手	dai ma zhu shou	8700
+智能翻译	zhi neng fan yi	8700
+本地模型	ben di mo xing	8700
+语音转写	yu yin zhuan xie	8700
+图片生成	tu pian sheng cheng	8700
+深度思考	shen du si kao	8700
+联网搜索	lian wang sou suo	8700
+入会链接	ru hui lian jie	8600
+系统托盘	xi tong tuo pan	8500
+推理模型	tui li mo xing	8500
+模型参数	mo xing can shu	8500
+图像生成	tu xiang sheng cheng	8500
+新建文件夹	xin jian wen jian jia	9600
+资源管理器	zi yuan guan li qi	9500
+图片转文字	tu pian zhuan wen zi	9500
+管理员权限	guan li yuan quan xian	9400
+默认输入法	mo ren shu ru fa	9400
+自定义短语	zi ding yi duan yu	9400
+扫描二维码	sao miao er wei ma	9300
+自定义词库	zi ding yi ci ku	9200
+剪贴板记录	jian tie ban ji lu	9200
+合并单元格	he bing dan yuan ge	9200
+浏览器设置	liu lan qi she zhi	9200
+默认浏览器	mo ren liu lan qi	9200
+共享文件夹	gong xiang wen jian jia	9100
+切换中英文	qie huan zhong ying wen	9100
+剪贴板历史	jian tie ban li shi	9100
+任务栏设置	ren wu lan she zhi	9000
+开机启动项	kai ji qi dong xiang	9000
+浏览器插件	liu lan qi cha jian	9000
+新建标签页	xin jian biao qian ye	9000
+下载管理器	xia zai guan li qi	9000
+幻灯片放映	huan deng pian fang ying	9000
+大语言模型	da yu yan mo xing	9000
+文件扩展名	wen jian kuo zhan ming	8800
+数据透视表	shu ju tou shi biao	8800
+关闭麦克风	guan bi mai ke feng	8700
+文件夹选项	wen jian jia xuan xiang	8700
+蓝牙适配器	lan ya shi pei qi	8700
+降噪麦克风	jiang zao mai ke feng	8700
+麦克风权限	mai ke feng quan xian	8500
+摄像头权限	she xiang tou quan xian	8500
+向量数据库	xiang liang shu ju ku	8500
+批量重命名	pi liang chong ming ming	8400
+文件传输助手	wen jian chuan shu zhu shou	9600
+打开文件位置	da kai wen jian wei zhi	9300
+清除浏览数据	qing chu liu lan shu ju	9000
+恢复默认设置	hui fu mo ren she zhi	8800
+电子邮件地址	dian zi you jian di zhi	8800
+恢复上次会话	hui fu shang ci hui hua	8700
+文件资源管理器	wen jian zi yuan guan li qi	9200

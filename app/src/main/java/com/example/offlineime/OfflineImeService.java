@@ -81,7 +81,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 @Override public void pageCandidates(int delta) { OfflineImeService.this.onCandidatePage(delta); }
                 @Override public boolean selectCandidateOnPage(int indexInPage) {
                     int pageSize = CandidatePaging.pageSize(
-                            SettingsRepository.integer(settingsPreferences, "candidate_count", 6));
+                            KeyboardPlacement.candidates(OfflineImeService.this,settingsPreferences));
                     List<PinyinDictionary.Entry> values = candidates();
                     int index = candidatePage * pageSize + indexInPage;
                     if (index < 0 || index >= values.size()) return false;
@@ -268,6 +268,11 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         }
         @Override public void toast(String message) { toastWord(message); }
     });
+    ShuangpinInput doubleInput() { return composingSession.shuangpin; }
+    String pendingInitial() {
+        String left = composingSession.raw().substring(0, composingSession.clampedCursor());
+        return (left.length() - left.lastIndexOf('\'') - 1) % 2 == 1 ? left.substring(left.length()-1) : "";
+    }
     boolean isShuangpin() { return mode == Mode.PINYIN && settingsPreferences != null
             && "xiaohe".equals(settingsPreferences.getString("pinyin_scheme", "full")); }
     boolean isNameMode() { return wordCreationController.isNameMode(); }
@@ -306,11 +311,12 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         refreshCachedPreferences();
         if (name == null || KeyboardPlacement.PREF_HARDWARE_COMPACT.equals(name) || "hw_keyboard_enabled".equals(name))
             hardwareSoftExpanded = false;
+        if(name==null || name.startsWith("tablet_") || name.startsWith("pad_"))padMeta=0;
         ImePerformanceMonitor.refreshLoggingEnabled(this);
         if (name == null || "blocked_words_revision".equals(name)) reloadBlockedWordsCache();
         if ("key_preview".equals(name) && keyPreview != null && !preferences.getBoolean(name, true))
             keyPreview.dismiss();
-        if ("pinyin_scheme".equals(name)) {
+        if ("pinyin_scheme".equals(name) || "sp_layout".equals(name) || "sp_keys".equals(name)) {
             composingSession.resetForSchemeChange(getCurrentInputConnection());
         }
         if (name == null || "privacy_mode".equals(name)) {
@@ -358,6 +364,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         outputTraditional = "traditional".equals(settingsPreferences.getString("output_script", "simplified"));
         emojiCandidatesEnabled = settingsPreferences.getBoolean("emoji_candidates", true);
         spellingCorrectionEnabled = settingsPreferences.getBoolean("spelling_correction", false);
+        composingSession.shuangpin.setLayout(DoubleLayout.Companion.from(settingsPreferences));
         touchCorrectionEnabled = settingsPreferences.getBoolean("touch_correction", true);
         keyPreviewEnabled = settingsPreferences.getBoolean("key_preview", true);
         editorUndoCommitEnabled = settingsPreferences.getBoolean("editor_undo_commit", false);
@@ -609,6 +616,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     @Override public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         configurationRevision++;
+        padMeta=0;
         if (!KeyboardPlacement.hardwareKeyboardConnected(this)) hardwareSoftExpanded = false;
         if (keyboardView != null) {
             keyboardView.setDark(isDarkMode());
@@ -655,7 +663,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 params.width = Math.round(width * density);
                 params.height = originalImeWindowHeight;
                 params.gravity = Gravity.BOTTOM | Gravity.START;
-                String axis = KeyboardPlacement.axis(this);
+                String axis = KeyboardPlacement.profile(this);
                 int x = floating ? p.getInt("floating_x_" + axis, (screen - width) / 2)
                         : "left".equals(side) ? 0 : "right".equals(side) ? screen - width : (screen - width) / 2;
                 int maxY = Math.max(0, screenHeight - KeyboardPlacement.height(this, p) - 32);
@@ -744,9 +752,26 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             snapFloatingToDock();
             return;
         }
-        String axis = KeyboardPlacement.axis(this);
-        settingsPreferences.edit().putInt("floating_x_" + axis, Math.round(params.x / density))
+        String axis = KeyboardPlacement.profile(this);
+        int xDp=Math.round(params.x/density);
+        if(KeyboardPlacement.pad(this)&&settingsPreferences.getBoolean("pad_snap",true)){
+            xDp=PadRules.snap(xDp, KeyboardPlacement.availableWidthDp(this)-KeyboardPlacement.width(this,settingsPreferences),20);
+            yDp=PadRules.snap(yDp, KeyboardPlacement.availableHeightDp(this)-KeyboardPlacement.height(this,settingsPreferences)-32,20);
+        }
+        settingsPreferences.edit().putInt("floating_x_" + axis, xDp)
                 .putInt("floating_y_" + axis, yDp).apply();
+        updateInputViewLayout();
+    }
+
+    void previewResize(float dx,float dy) {
+        if(keyboardView==null)return;
+        float density=getResources().getDisplayMetrics().density;
+        float width=Math.max(1,keyboardView.getWidth());
+        float height=Math.max(1,keyboardView.getHeight());
+        keyboardView.setScaleX(dx==0 ? 1f : Math.max(Math.min(280*density,width),Math.min(width+dx,
+                KeyboardPlacement.availableWidthDp(this)*density))/width);
+        keyboardView.setScaleY(dy==0 ? 1f : Math.max(Math.min(200*density,height),Math.min(height+dy,
+                KeyboardPlacement.availableHeightDp(this)*density*.6f))/height);
     }
 
     void resizeFloatingKeyboard(float dwPx, float dhPx) {
@@ -759,7 +784,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         int curH = KeyboardPlacement.height(this, p);
         int nextW = Math.max(Math.min(280, screenW), Math.min(screenW, curW + Math.round(dwPx / density)));
         int nextH = Math.max(200, Math.min(Math.min(560, Math.round(screenH * 0.68f)), curH + Math.round(dhPx / density)));
-        String axis = KeyboardPlacement.axis(this);
+        String axis = KeyboardPlacement.profile(this);
         p.edit().putString("tablet_preset_" + axis, "floating")
                 .putInt("floating_width_" + axis, nextW)
                 .putInt("floating_height_" + axis, nextH).apply();
@@ -767,7 +792,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
 
     void snapFloatingToDock() {
         android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
-        String axis = KeyboardPlacement.axis(this);
+        String axis = KeyboardPlacement.profile(this);
         p.edit().putString("tablet_preset_" + axis, "center").putBoolean("floating", false).apply();
         toastWord("已停靠到底部");
     }
@@ -839,6 +864,8 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
     private static boolean sameEditor(EditorInfo left, EditorInfo right) { return EditorSession.sameEditor(left, right); }
 
     @Override public void onStartInput(EditorInfo info, boolean restarting) {
+        padMeta=0;
+        if(keyboardView!=null)keyboardView.showPadModifiers(0);
         stopVoiceInput();
         hardwareKeyboard.reset();
         selectionEdit.clearTransientState();
@@ -1143,7 +1170,58 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
         try { dispatchReadyKey(key); } finally { activeKey = previous; }
     }
 
+    private int padMeta;
+    private void padKey(int code,int meta) {
+        android.view.inputmethod.InputConnection ic=getCurrentInputConnection();
+        if(ic!=null && clearComposing(true))selectionEdit.sendModified(ic,code,meta);
+    }
+
+    private boolean handlePadKey(String key) {
+        if ("Ctrl".equals(key) || "Alt".equals(key)) {
+            int mask="Ctrl".equals(key)?KeyEvent.META_CTRL_ON:KeyEvent.META_ALT_ON;
+            padMeta ^= mask;
+            if(keyboardView!=null)keyboardView.showPadModifiers(padMeta);
+            return true;
+        }
+        int meta=padMeta;
+        if(meta==0 && !("←".equals(key)||"→".equals(key)||"↑".equals(key)||"↓".equals(key)||"Esc".equals(key)||"Del".equals(key)))return false;
+        if(meta!=0){
+            padMeta=0;
+            if(keyboardView!=null)keyboardView.showPadModifiers(0);
+        }
+        int code;
+        switch(key){
+            case "Esc":
+                if(!composingSession.isEmpty()){clearComposing(false); refresh();}
+                else sendKey(KeyEvent.KEYCODE_ESCAPE);
+                return true;
+            case "Del": code=KeyEvent.KEYCODE_FORWARD_DEL; break;
+            case "Tab": code=KeyEvent.KEYCODE_TAB; break;
+            case "←": code=KeyEvent.KEYCODE_DPAD_LEFT;break;
+            case "→": code=KeyEvent.KEYCODE_DPAD_RIGHT;break;
+            case "↑": code=KeyEvent.KEYCODE_DPAD_UP;break;
+            case "↓": code=KeyEvent.KEYCODE_DPAD_DOWN;break;
+            case "行首":code=KeyEvent.KEYCODE_MOVE_HOME;break;
+            case "行尾":code=KeyEvent.KEYCODE_MOVE_END;break;
+            default:
+                if(meta==0||key.length()!=1||key.charAt(0)<'a'||key.charAt(0)>'z')return false;
+                code=KeyEvent.KEYCODE_A+key.charAt(0)-'a';
+        }
+        boolean direction=code>=KeyEvent.KEYCODE_DPAD_UP&&code<=KeyEvent.KEYCODE_DPAD_RIGHT;
+        if(direction&&shift&&!capsLock&&KeyboardPlacement.tabletPcLayout(this,settingsPreferences)){
+            meta|=KeyEvent.META_SHIFT_ON;shift=false;refresh();
+        }
+        if(direction && selectionActive() && (code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN))meta|=KeyEvent.META_SHIFT_ON;
+        if(meta==0 && code!=KeyEvent.KEYCODE_FORWARD_DEL)return false;
+        padKey(code,meta);
+        return true;
+    }
+
     private void dispatchReadyKey(String key) {
+        if (isHardwareCompactMode() && ("剪贴板".equals(key)||"快捷短语".equals(key)||"😊".equals(key)||"工具".equals(key))) {
+            hardwareSoftExpanded=true;
+            updateInputViewLayout();
+        }
         if ("展开软键盘".equals(key)) {
             if (isHardwareCompactMode()) {
                 hardwareSoftExpanded = true;
@@ -1153,6 +1231,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             return;
         }
         selectionEdit.onKeyBegin(key);
+        if(handlePadKey(key))return;
         if ("语音".equals(key)) { beginVoiceInput(false); return; }
         if ("语音按住开始".equals(key)) { if (!voiceShown) beginVoiceInput(true); return; }
         if ("语音按住取消提示".equals(key)) {
@@ -1852,7 +1931,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             if (candidatePage > 0) requestAllCandidates();
             requestMoreCandidates();
         }
-        int size = CandidatePaging.pageSize(SettingsRepository.integer(settingsPreferences, "candidate_count", 6));
+        int size = CandidatePaging.pageSize(KeyboardPlacement.candidates(OfflineImeService.this,settingsPreferences));
         List<PinyinDictionary.Entry> values = candidates();
         int pages = CandidatePaging.pageCount(values.size(), size);
         candidatePage = Math.max(0, Math.min(pages - 1, candidatePage + delta));
@@ -2001,9 +2080,18 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                 flags |= NativeEngine.FLAG_SPELLING_CORRECTION;
             if (touchCorrectionEnabled) touches = composingSession.touchCorrection.alternatives(rawInput);
         }
+        DoubleSearch extra = null;
+        if (context && queryMode == Mode.PINYIN && isShuangpin() && !creatingWord
+                && composingSession.shuangpin.signature(rawInput).isEmpty()) {
+            extra = new DoubleSearch(composingSession.shuangpin.getLayout(),
+                    settingsPreferences.getBoolean("sp_mix", false),
+                    settingsPreferences.getBoolean("sp_missing", false),
+                    settingsPreferences.getBoolean("sp_neighbor", false)
+                        ? composingSession.touchCorrection.alternatives(rawInput) : null);
+        }
         return new CandidateLookup(queryMode, rawInput, encoded,
                 context ? previousPreviousCommittedWord : "", context ? previousCommittedWord : "",
-                flags, creatingWord, unavailable, nativeTraditional, touches);
+                flags, creatingWord, unavailable, nativeTraditional, touches, extra);
     }
 
     private void publishCandidateFrame(CandidateQueryCoordinator.Ticket ticket, String key, String cacheKey, String raw,
@@ -2019,7 +2107,7 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
                     && !candidateSession.candidateResults.isEmpty()) {
                 List<PinyinDictionary.Entry> previous = candidateSession.candidateResults;
                 published = CandidatePaging.stabilize(previous, entries,
-                        SettingsRepository.integer(settingsPreferences, "candidate_count", 6));
+                        KeyboardPlacement.candidates(OfflineImeService.this,settingsPreferences));
                 boolean changed = published.isEmpty() || !previous.get(0).word.equals(published.get(0).word);
                 ImePerformanceMonitor.candidateTopChange(this, changed, queryMode == Mode.NINE);
             }
@@ -2605,17 +2693,25 @@ public class OfflineImeService extends InputMethodService implements KeyboardVie
             ClipDescription description = clip.getDescription();
             long timestamp = description == null ? 0 : description.getTimestamp();
             if (!ClipboardRules.canCapture(timestamp,newCopy,lastClipboardTimestamp,clipState().getLong("after",0))) return;
-            CharSequence value = clip.getItemAt(0).getText();
-            if (value == null || value.length() == 0 || value.length() > ClipboardHistoryStore.MAX_TEXT_CHARS) return;
-            String text = value.toString();
-            if (!ClipboardHistoryStore.canStore(text)) return;
-            if (isSensitiveClipboard(clip, text)) {
-                if (showSensitiveNotice) android.widget.Toast.makeText(this,
-                        "检测到敏感剪贴板内容，已跳过保存", android.widget.Toast.LENGTH_SHORT).show();
-                rememberClipboardTimestamp(timestamp);
+            java.util.LinkedHashSet<String> texts = new java.util.LinkedHashSet<>();
+            boolean skippedSensitive = false;
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                CharSequence value = clip.getItemAt(i).getText();
+                if (value == null || value.length() == 0 || value.length() > ClipboardHistoryStore.MAX_TEXT_CHARS) continue;
+                String text = value.toString();
+                if (!ClipboardHistoryStore.canStore(text)) continue;
+                if (isSensitiveClipboard(clip, text)) skippedSensitive = true;
+                else texts.add(text);
+            }
+            if (skippedSensitive && showSensitiveNotice) {
+                android.widget.Toast.makeText(this, "检测到敏感剪贴板内容，已跳过保存", android.widget.Toast.LENGTH_SHORT).show();
+            }
+            if (texts.isEmpty()) {
+                if (skippedSensitive) rememberClipboardTimestamp(timestamp);
                 return;
             }
-            clipboardHistory.capture(text,timestamp,newCopy,()-> {
+            String text = texts.iterator().next();
+            clipboardHistory.capture(new java.util.ArrayList<>(texts),timestamp,newCopy,()-> {
                 rememberClipboardTimestamp(timestamp);
                 if (timestamp>clipState().getLong("after",0) || timestamp==0 && newCopy) offerClip(text,timestamp);
             });

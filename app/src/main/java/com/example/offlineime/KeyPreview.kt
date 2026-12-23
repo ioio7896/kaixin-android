@@ -96,18 +96,19 @@ internal class KeyPreview {
             val neckHalf: Float = Math.min((right - left) * 0.22f, 9f * density)
             path.rewind()
             if (showTail && bottom > top + r * 2f) {
+                val c = .31f * r
                 path.moveTo(left + r, top)
                 path.lineTo(right - r, top)
-                path.quadTo(right, top, right, top + r)
+                path.cubicTo(right - c, top, right, top + c, right, top + r)
                 path.lineTo(right, bottom - r)
-                path.quadTo(right, bottom, right - r, bottom)
+                path.cubicTo(right, bottom - c, right - c, bottom, right - r, bottom)
                 path.lineTo(cx + neckHalf, bottom)
                 path.quadTo(cx + neckHalf * 0.45f, bottom + tailH * 0.15f, cx, bottom + tailH)
                 path.quadTo(cx - neckHalf * 0.45f, bottom + tailH * 0.15f, cx - neckHalf, bottom)
                 path.lineTo(left + r, bottom)
-                path.quadTo(left, bottom, left, bottom - r)
+                path.cubicTo(left + c, bottom, left, bottom - c, left, bottom - r)
                 path.lineTo(left, top + r)
-                path.quadTo(left, top, left + r, top)
+                path.cubicTo(left, top + c, left + c, top, left + r, top)
                 path.close()
             } else {
                 cardRect.set(left, top, right, bottom)

@@ -112,9 +112,10 @@ public final class KeyboardView extends LinearLayout {
     private boolean keyLayoutRefreshPending;
     private OfflineImeService.Mode renderedKeyboardMode;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener renderSettingsListener = (prefs, name) -> {
-        if (name == null || name.startsWith("toolbar") || name.equals(KeyboardTheme.PREF_SKIN) || name.equals("dark")
+        if (name == null || name.startsWith("pad_") || name.startsWith("toolbar") || name.equals(KeyboardTheme.PREF_SKIN) || name.equals("dark")
                 || name.equals("high_contrast") || name.startsWith("key_") || name.equals("keyboard_height")
-                || name.startsWith("custom_bg_")
+                || name.startsWith("custom_bg_") || name.startsWith("wall_") || name.startsWith("tone_")
+                || name.startsWith("cap_") || name.equals("custom_colors") || name.equals("auto_dark") || name.equals("auto_text")
                 || name.startsWith("one_hand") || name.startsWith("floating") || name.startsWith("tablet_") || name.startsWith("split_") || name.startsWith("hw_keyboard_") || name.equals("appearance_mode") || name.equals("privacy_mode")
                 || CandidateTextStyle.affects(name) || name.equals("candidate_count")
                 || name.equals("pinyin_scheme") || name.equals("emoji_legacy_markers")
@@ -199,9 +200,9 @@ public final class KeyboardView extends LinearLayout {
             @Override public android.content.SharedPreferences settings() { return renderSettings; }
             @Override public CandidateTextStyle candidateStyle() { return KeyboardView.this.candidateStyle(); }
             @Override public int candidateHeightDp() { return KeyboardView.this.candidateHeightDp(); }
-            @Override public int candidateGapDp() { return SettingsRepository.integer(renderSettings, "key_gap", KeyboardTheme.DEFAULT_GAP); }
+            @Override public int candidateGapDp() { return Math.round(theme.gap); }
             @Override public int candidatePageSize() {
-                return CandidatePaging.pageSize(SettingsRepository.integer(renderSettings, "candidate_count", 6));
+                return KeyboardPlacement.candidates(getContext(),renderSettings);
             }
             @Override public boolean isCandidateListShown() { return candidateListShown; }
             @Override public void requestPendingRefresh() {
@@ -233,8 +234,8 @@ public final class KeyboardView extends LinearLayout {
     }
     public void setFloatingLandscape(boolean floating) {
         int edgeMargin = KeyboardPlacement.tabletEdgeMargin(getContext(), renderSettings);
-        int nextSide = dp((floating ? 8 : 5) + edgeMargin);
-        int nextBottom = dp(floating ? 7 : 5);
+        int nextSide = dp((floating ? 8 : SettingsRepository.integer(renderSettings,"key_inset",5)) + edgeMargin);
+        int nextBottom = dp(floating ? 7 : 5 + SettingsRepository.integer(renderSettings,"key_lift",0));
         if (floatingLandscape == floating && baseLeftPadding == nextSide && baseBottomPadding == nextBottom) return;
         floatingLandscape = floating;
         baseLeftPadding = nextSide;
@@ -249,7 +250,7 @@ public final class KeyboardView extends LinearLayout {
     private void updateSurfaceBackground() {
         KeyboardTheme current = theme == null ? KeyboardTheme.from(getContext(), dark) : theme;
         android.graphics.Bitmap wallpaper = current.hasCustomBackground
-                ? KeyboardBackgroundStore.load(getContext()) : null;
+                ? KeyboardBackgroundStore.wallpaper(getContext(), current) : null;
         float density = getResources().getDisplayMetrics().density;
         setBackground(new KeyboardSurfaceDrawable(current, wallpaper, floatingLandscape, density));
         header.setBackgroundColor(wallpaper == null ? Color.TRANSPARENT
@@ -294,7 +295,7 @@ public final class KeyboardView extends LinearLayout {
                 canvas.clipPath(clipPath);
                 if (wallpaper != null && !wallpaper.isRecycled()) {
                     KeyboardBackgroundStore.drawCenterCrop(canvas, wallpaper, b,
-                            theme.background, theme.customBgDim, paint, wallpaperSource);
+                            theme.background, theme.wallpaperDim(theme.customBgDim), paint, wallpaperSource);
                 } else {
                     paint.setStyle(android.graphics.Paint.Style.FILL);
                     paint.setColor(theme.background);
@@ -311,7 +312,7 @@ public final class KeyboardView extends LinearLayout {
             }
             if (wallpaper != null && !wallpaper.isRecycled()) {
                 KeyboardBackgroundStore.drawCenterCrop(canvas, wallpaper, b,
-                        theme.background, theme.customBgDim, paint, wallpaperSource);
+                        theme.background, theme.wallpaperDim(theme.customBgDim), paint, wallpaperSource);
             } else {
                 paint.setStyle(android.graphics.Paint.Style.FILL);
                 paint.setColor(theme.background);
@@ -440,6 +441,7 @@ public final class KeyboardView extends LinearLayout {
             return;
         }
         removeRows();
+        ctrlKey=null;altKey=null;
         if (hardwareCompactMode) {
             addHardwareStatusBar(mode);
         } else if (mode == OfflineImeService.Mode.PINYIN) {
@@ -463,6 +465,15 @@ public final class KeyboardView extends LinearLayout {
     }
 
     private void updateKeyLabels(boolean shift, OfflineImeService service) {
+        if (service.isShuangpin()) {
+            String hints = renderSettings.getString("sp_hint","dynamic");
+            String prefix = "dynamic".equals(hints) ? service.pendingInitial() : "";
+            DoubleLayout layout = service.doubleInput().getLayout();
+            for (KeyButton key : letterButtons) {
+                String hint = "off".equals(hints) ? "" : layout.hint(prefix + key.inputLetter());
+                key.setDoubleHint(hint, !prefix.isEmpty() && hint.isEmpty());
+            }
+        }
         boolean capsLocked = service.capsLockEnabled();
         if (!qwertyShifts.isEmpty()) {
             for (KeyButton shiftKey : qwertyShifts) shiftKey.setShiftState(shift, capsLocked);
@@ -938,6 +949,12 @@ public final class KeyboardView extends LinearLayout {
                 + ':' + ((OfflineImeService) getContext()).isNameMode();
         if (cacheKey.equals(toolbarRenderKey)) return;
         List<String> actions = ToolbarConfig.actions(settings);
+        if (KeyboardPlacement.pad(getContext()) && KeyboardPlacement.width(getContext(),settings)>=600) {
+            String preset=settings.getString("pad_tools","normal");
+            if ("chat".equals(preset)) actions=java.util.Arrays.asList("😊","剪贴板","快捷短语","键盘布局","手写","语音","设置");
+            if ("office".equals(preset)) actions=java.util.Arrays.asList("撤销","重做","复制","剪切","粘贴","全选","剪贴板","工具","键盘布局");
+            if ("pro".equals(preset)) actions=java.util.Arrays.asList("Esc","Tab","行首","行尾","Del","符号","工具","键盘布局");
+        }
         toolbarRenderKey = cacheKey;
         toolbarRow.removeAllViews();
         toolbarRow.setPadding(dp(8), 0, dp(8), 0);
@@ -1010,15 +1027,15 @@ public final class KeyboardView extends LinearLayout {
         RoundedCardPopup menu = RoundedCardPopup.keyboard(getContext(), "键盘尺寸与位置", theme);
         String preset = KeyboardPlacement.preset(getContext(), renderSettings);
         menu.item("居中", "紧凑停靠键盘", null, "center".equals(preset), false, () -> setPlacementPreset("center"));
-        menu.item("分离", "宽屏双手输入", null, "split".equals(preset), false, () -> setPlacementPreset("split"));
+        if(KeyboardPlacement.isTabletWidth(getContext()))menu.item("分离", "宽屏双手输入", null, "split".equals(preset), false, () -> setPlacementPreset("split"));
         menu.item("左手", null, null, "left".equals(preset), false, () -> setPlacementPreset("left"));
         menu.item("右手", null, null, "right".equals(preset), false, () -> setPlacementPreset("right"));
         menu.item("浮动键盘", "拖动底部手柄或工具栏箭头移动", null, "floating".equals(preset), false, () -> setPlacementPreset("floating"));
-        if (KeyboardPlacement.isTabletWidth(getContext())) {
+        if (KeyboardPlacement.pad(getContext())) {
             menu.divider();
-            boolean pcOn = renderSettings.getBoolean("tablet_pc_layout", true);
-            menu.item("平板 PC 全键盘", "顶部数字行 + 标点与方向键", null, pcOn, false,
-                    () -> renderSettings.edit().putBoolean("tablet_pc_layout", !pcOn).apply());
+            menu.item("PC 全键盘",null,null,"pc".equals(preset),false,()->setPlacementPreset("pc"));
+            menu.item("紧凑布局",null,null,"compact".equals(preset),false,()->setPlacementPreset("compact"));
+            menu.item("自动布局", "跟随窗口与布局设置",null,"legacy".equals(preset),false,()->setPlacementPreset("legacy"));
             String widthMode = KeyboardPlacement.tabletWidthMode(renderSettings);
             String widthLabel = "compact".equals(widthMode) ? "紧凑 720dp"
                     : "full".equals(widthMode) ? "铺满屏幕" : "标准 860dp";
@@ -1029,18 +1046,23 @@ public final class KeyboardView extends LinearLayout {
             if (KeyboardPlacement.split(getContext(), renderSettings)) {
                 String center = KeyboardPlacement.splitCenterPanel(getContext(), renderSettings);
                 String centerLabel = "numpad".equals(center) ? "数字小键盘"
-                        : "edit".equals(center) ? "编辑快捷键" : "留空";
+                        : "edit".equals(center) ? "编辑快捷键" : "trackpad".equals(center)?"触控板":"arrows".equals(center)?"方向控制":"留空";
                 String nextCenter = "empty".equals(center) ? "numpad"
-                        : "numpad".equals(center) ? "edit" : "empty";
-                menu.item("分离键盘中间区", "点击切换留空 / 数字 / 编辑", centerLabel, false, false,
+                        : "numpad".equals(center) ? "edit" : "edit".equals(center)?"trackpad":"trackpad".equals(center)?"arrows":"empty";
+                menu.item("分离键盘中间区", "留空 / 数字 / 编辑 / 触控板 / 方向", centerLabel, false, false,
                         () -> renderSettings.edit().putString("split_center_panel", nextCenter).apply());
             }
             menu.divider();
         }
+        boolean locked=KeyboardPlacement.pad(getContext())&&renderSettings.getBoolean("pad_lock",false);
+        if(KeyboardPlacement.pad(getContext()))menu.item(locked?"解锁位置与尺寸":"锁定位置与尺寸",null,null,locked,false,
+                ()->renderSettings.edit().putBoolean("pad_lock",!locked).apply());
+        if(!locked){
         menu.item("加宽", null, null, false, false, () -> resizeFloating(24, 0));
         menu.item("收窄", null, null, false, false, () -> resizeFloating(-24, 0));
         menu.item("增高", null, null, false, false, () -> resizeFloating(0, 24));
         menu.item("降低", null, null, false, false, () -> resizeFloating(0, -24));
+        }
         menu.item("使用设置页布局", null, null, "legacy".equals(preset), false, () -> setPlacementPreset("legacy"));
         showCardMenu(anchor, menu);
     }
@@ -1063,12 +1085,23 @@ public final class KeyboardView extends LinearLayout {
 
         TextView hint = new TextView(getContext());
         hint.setText(R.string.hw_keyboard_bar_hint);
+        if (KeyboardPlacement.pad(getContext())) {
+            for (String action:new String[]{"剪贴板","快捷短语","😊","设置"}) {
+                TextView chip=new TextView(getContext());
+                chip.setText(action);
+                chip.setTextSize(13);
+                chip.setTextColor(theme.text);
+                chip.setGravity(Gravity.CENTER);
+                chip.setOnClickListener(v->callback.onKey(action));
+                bar.addView(chip,new LayoutParams(0,-1,1f));
+            }
+        }
         hint.setTextSize(12);
         hint.setSingleLine(true);
         hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
         hint.setTextColor(blendColor(theme.text, theme.background, 0.35f));
         hint.setPadding(dp(10), 0, dp(10), 0);
-        bar.addView(hint, new LayoutParams(0, -2, 1f));
+        if(!KeyboardPlacement.pad(getContext()))bar.addView(hint, new LayoutParams(0, -2, 1f));
 
         TextView expand = new TextView(getContext());
         expand.setText("展开软键盘");
@@ -1079,7 +1112,7 @@ public final class KeyboardView extends LinearLayout {
         expand.setOnClickListener(v -> callback.onKey("展开软键盘"));
         bar.addView(expand, new LayoutParams(-2, -2));
 
-        addView(bar, new LayoutParams(-1, dp(32)));
+        addView(bar, new LayoutParams(-1, dp(KeyboardPlacement.pad(getContext())?44:32)));
     }
 
     private void addFloatingControlBar() {
@@ -1120,10 +1153,10 @@ public final class KeyboardView extends LinearLayout {
         addView(bar, new LayoutParams(-1, dp(26)));
     }
     private void setPlacementPreset(String preset) {
-        renderSettings.edit().putString("tablet_preset_" + KeyboardPlacement.axis(getContext()), preset).apply();
+        renderSettings.edit().putString("tablet_preset_" + KeyboardPlacement.profile(getContext()), preset).apply();
     }
     private void resizeFloating(int width, int height) {
-        String axis = KeyboardPlacement.axis(getContext());
+        String axis = KeyboardPlacement.profile(getContext());
         renderSettings.edit().putString("tablet_preset_" + axis, "floating")
                 .putInt("floating_width_" + axis, Math.max(280, Math.min(getResources().getConfiguration().screenWidthDp, KeyboardPlacement.width(getContext(), renderSettings) + width)))
                 .putInt("floating_height_" + axis, Math.max(200, Math.min(560, KeyboardPlacement.height(getContext(), renderSettings) + height))).apply();
@@ -1136,7 +1169,14 @@ public final class KeyboardView extends LinearLayout {
         boolean isModeBadge = layout && renderSettings.getBoolean("show_mode", true);
         boolean selected = action.equals(activeToolbarAction) || (layout && mode != null)
                 || "人名模式".equals(action) && ((OfflineImeService) getContext()).isNameMode();
-        if (isModeBadge) {
+        if (java.util.Arrays.asList("撤销","重做","复制","剪切","粘贴","全选","Esc","Tab","行首","行尾","Del").contains(action)) {
+            TextView label=new TextView(getContext());
+            label.setText(action);
+            label.setGravity(Gravity.CENTER);
+            label.setTextSize(14);
+            label.setTextColor(theme.toolbarIcon);
+            button=label;
+        } else if (isModeBadge) {
             TextView badge = new TextView(getContext());
             styleModeBadge(badge, toolbarKeyboardMode, true);
             badge.setTextColor(selected ? theme.accent : theme.toolbarIcon);
@@ -1169,8 +1209,8 @@ public final class KeyboardView extends LinearLayout {
             else callback.onKey(action);
         });
         if ("语音".equals(action)) gestures.bindVoice(button);
-        final int targetWidth = dp(38);
-        final int targetHeight = dp(isModeBadge ? 28 : 38);
+        final int targetWidth = dp(KeyboardPlacement.pad(getContext()) ? 52 : 38);
+        final int targetHeight = dp(isModeBadge ? 28 : KeyboardPlacement.pad(getContext()) ? 44 : 38);
         FrameLayout cell = new FrameLayout(getContext()) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 FrameLayout.LayoutParams child = (FrameLayout.LayoutParams) getChildAt(0).getLayoutParams();
@@ -1195,6 +1235,11 @@ public final class KeyboardView extends LinearLayout {
         return null;
     }
 
+    private String letterOrder(String letters, boolean english){
+        if(!english || !"qwertz".equals(renderSettings.getString("key_english_layout","qwerty")))return letters;
+        return letters.replace('y','_').replace('z','y').replace('_','z');
+    }
+
     private void addQwertyStyle(boolean english) {
         if (KeyboardPlacement.tabletPcLayout(getContext(), renderSettings)) {
             addKeyboardOverflowSpace(TypingRows.TABLET);
@@ -1206,7 +1251,7 @@ public final class KeyboardView extends LinearLayout {
         boolean showNumberRow = renderSettings.getBoolean("qwerty_number_row", false);
         addKeyboardOverflowSpace(showNumberRow ? TypingRows.NUMBER_AND_LETTERS : TypingRows.LETTERS);
         if (showNumberRow) addQwertyNumberRow(split, centerPanel);
-        addLetterRow("qwertyuiop", false, english, 0, centerPanel);
+        addLetterRow(letterOrder("qwertyuiop",english), false, english, 0, centerPanel);
         addLetterRow("asdfghjkl", true, english, 1, centerPanel);
         LinearLayout third = new KeyTouchRow(getContext());
         third.setBaselineAligned(false);
@@ -1215,8 +1260,9 @@ public final class KeyboardView extends LinearLayout {
             KeyButton shiftBtn = addKey(third, "⇧", "⇧", 1.3f,
                     qwertyHorizontalGap(), qwertyVerticalGap());
             qwertyShifts.add(shiftBtn);
-            for (char letter : "zxcv".toCharArray()) {
-                KeyButton btn = addQwertyLetter(third, letter, english, 1.05f,
+            boolean duplicate=renderSettings.getBoolean("pad_duplicate",false);
+            for (char letter : letterOrder(duplicate?"zxcvb":"zxcv",english).toCharArray()) {
+                KeyButton btn = addQwertyLetter(third, letter, english, duplicate?.84f:1.05f,
                         qwertyHorizontalGap(), qwertyVerticalGap());
                 btn.setSplitSide(-1);
             }
@@ -1226,11 +1272,16 @@ public final class KeyboardView extends LinearLayout {
                         qwertyHorizontalGap(), qwertyVerticalGap());
                 btn.setSplitSide(1);
             }
+            if(renderSettings.getBoolean("pad_right_shift",true)){
+                KeyButton rightShift=addKey(third,"⇧","⇧",.9f,qwertyHorizontalGap(),qwertyVerticalGap());
+                qwertyShifts.add(rightShift);
+            } else {
             String qKey = english ? "?" : "？";
             String exclKey = english ? "!" : "！";
             KeyButton qBtn = addKey(third, qKey, qKey, 0.9f,
                     qwertyHorizontalGap(), qwertyVerticalGap());
             qBtn.setSwipeUpSymbol(exclKey, () -> callback.onKey(exclKey));
+            }
             addKey(third, "⌫", "⌫", 1.3f,
                     qwertyHorizontalGap(), qwertyVerticalGap());
         } else {
@@ -1238,7 +1289,7 @@ public final class KeyboardView extends LinearLayout {
             KeyButton shiftBtn = addKey(third, "⇧", "⇧", 1.5f,
                     qwertyHorizontalGap(), qwertyVerticalGap());
             qwertyShifts.add(shiftBtn);
-            for (char letter : "zxcvbnm".toCharArray()) {
+            for (char letter : letterOrder("zxcvbnm",english).toCharArray()) {
                 addQwertyLetter(third, letter, english);
             }
             addKey(third, "⌫", "⌫", 1.5f,
@@ -1270,13 +1321,32 @@ public final class KeyboardView extends LinearLayout {
         addView(row, new LayoutParams(-1, 0, 0.78f));
     }
 
+    private KeyButton ctrlKey,altKey;
+    void showPadModifiers(int meta){
+        if(ctrlKey!=null){if((meta&android.view.KeyEvent.META_CTRL_ON)!=0)ctrlKey.setEmphasized();else ctrlKey.clearEmphasized();}
+        if(altKey!=null){if((meta&android.view.KeyEvent.META_ALT_ON)!=0)altKey.setEmphasized();else altKey.clearEmphasized();}
+    }
+
     private void addTabletPcQwerty(boolean english) {
         float hGap = tabletHorizontalGap();
         float vGap = tabletVerticalGap();
         OfflineImeService service = (OfflineImeService) getContext();
         String editorKind = service.editorLayoutKind();
 
-        // Every row sums to exactly 12.5 units with unified horizontal and vertical gutters.
+        boolean tools=renderSettings.getBoolean("pad_functions",true) && KeyboardPlacement.height(getContext(),renderSettings)>=290;
+        if(tools){
+            LinearLayout fn=new KeyTouchRow(getContext());
+            fn.setBaselineAligned(false);
+            for(String action:new String[]{"Esc","Ctrl","Alt","行首","行尾","↑","↓","Del","复制","粘贴","全选","重做"}){
+                KeyButton key=addKey(fn,action,action,1f,hGap,Math.min(2f,vGap));
+                if("Ctrl".equals(action))ctrlKey=key;
+                if("Alt".equals(action))altKey=key;
+                if("↑".equals(action)||"↓".equals(action)||"Del".equals(action))key.setRepeatAction();
+                if("Ctrl".equals(action)||"Alt".equals(action))key.setContentDescription(action+"，点按后再按组合键");
+            }
+            addView(fn,new LayoutParams(-1,0,.92f));
+        }
+        if(renderSettings.getBoolean("pad_numbers",true)){
         // Row 0: 10*1.0 + 1.25 + 1.25 = 12.5
         LinearLayout numRow = new KeyTouchRow(getContext());
         numRow.setBaselineAligned(false);
@@ -1293,12 +1363,13 @@ public final class KeyboardView extends LinearLayout {
         KeyButton equalKey = addKey(numRow, "=", "=", 1.25f, hGap, vGap);
         equalKey.setSwipeUpSymbol("+", () -> callback.onKey("+"));
         addView(numRow, new LayoutParams(-1, 0, 0.86f));
+        }
 
         // Row 1: 1.0 + 10*1.0 + 1.5 = 12.5
         LinearLayout r1 = new KeyTouchRow(getContext());
         r1.setBaselineAligned(false);
         addKey(r1, "Tab", "Tab", 1.0f, hGap, vGap);
-        for (char c : "qwertyuiop".toCharArray()) addQwertyLetter(r1, c, english, 1f, hGap, vGap);
+        for (char c : letterOrder("qwertyuiop",english).toCharArray()) addQwertyLetter(r1, c, english, 1f, hGap, vGap);
         addKey(r1, "⌫", "⌫", 1.5f, hGap, vGap);
         addView(r1, new LayoutParams(-1, 0, 1f));
 
@@ -1318,7 +1389,7 @@ public final class KeyboardView extends LinearLayout {
         LinearLayout r3 = new KeyTouchRow(getContext());
         r3.setBaselineAligned(false);
         qwertyShifts.add(addKey(r3, "⇧", "⇧", 1.55f, hGap, vGap));
-        for (char c : "zxcvbnm".toCharArray()) addQwertyLetter(r3, c, english, 1f, hGap, vGap);
+        for (char c : letterOrder("zxcvbnm",english).toCharArray()) addQwertyLetter(r3, c, english, 1f, hGap, vGap);
         if (english) {
             String firstSym = "email".equals(editorKind) ? "@" : ",";
             String firstSwipe = "email".equals(editorKind) ? "," : "!";
@@ -1354,11 +1425,15 @@ public final class KeyboardView extends LinearLayout {
             addKey(r4, spaceCaption, "空格", 4.75f, hGap, vGap);
         }
         KeyButton langKey = addKey(r4, "中/英", "中英", 1.20f, hGap, vGap);
+        highlightLanguage(langKey, english);
         if (english) {
             langKey.setLongPressOnlyAction(() -> callback.onKey("英文输入模式"));
-            langKey.setContentDescription("中英文切换，长按切换英文单词或字母模式");
+            langKey.setContentDescription("当前英文，点击切换中文，长按切换英文单词或字母模式");
         }
         KeyButton leftArrow = addKey(r4, "←", "←", 1.00f, hGap, vGap);
+        if(!tools){
+            for(String arrow:new String[]{"↑","↓"})addKey(r4,arrow,arrow,.87f,hGap,vGap).setRepeatAction();
+        }
         leftArrow.setRepeatAction();
         leftArrow.setContentDescription("光标左移，按住连续移动");
         KeyButton rightArrow = addKey(r4, "→", "→", 1.00f, hGap, vGap);
@@ -1382,7 +1457,11 @@ public final class KeyboardView extends LinearLayout {
         float totalWeight = Math.max(2.6f, gapWeight);
         LinearLayout center = new KeyTouchRow(getContext());
         center.setBaselineAligned(false);
-        if ("numpad".equals(centerPanel)) {
+        if ("trackpad".equals(centerPanel)) {
+            KeyButton pad=addKey(center,rowIndex==1?"触控板":rowIndex==2?"选择":"↔","选择",1f,hGap,0);
+            pad.setTrackpadActions(delta->callback.onKey("移动光标:"+delta),()->callback.onKey("选择"));
+            pad.setContentDescription("滑动移动光标，点按切换选择");
+        } else if ("numpad".equals(centerPanel)) {
             String[][] nums = {{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}, {".", "0", "⌫"}};
             String[] keys = nums[Math.min(rowIndex, nums.length - 1)];
             for (String k : keys) {
@@ -1390,7 +1469,7 @@ public final class KeyboardView extends LinearLayout {
                 addKey(center, k, action, 1f, hGap, vGap);
             }
         } else {
-            String[][] edits = {{"撤销", "全选"}, {"复制", "粘贴"}, {"←", "→"}, {"↑", "↓"}};
+            String[][] edits = "arrows".equals(centerPanel)?new String[][]{{"行首","行尾"},{"↑","↓"},{"←","→"},{"选择","全选"}}:new String[][]{{"撤销", "全选"}, {"复制", "粘贴"}, {"←", "→"}, {"↑", "↓"}};
             String[] keys = edits[Math.min(rowIndex, edits.length - 1)];
             for (String k : keys) addKey(center, k, k, 1f, hGap, vGap);
         }
@@ -1454,6 +1533,20 @@ public final class KeyboardView extends LinearLayout {
         return key;
     }
 
+    private void highlightLanguage(KeyButton button, boolean english) {
+        android.text.SpannableString label = new android.text.SpannableString("中/英");
+        int active = english ? 2 : 0;
+        KeyboardTheme activeTheme = theme == null ? KeyboardTheme.from(getContext(),dark) : theme;
+        label.setSpan(new android.text.style.ForegroundColorSpan(KeyboardTheme.readableText(activeTheme.accent,activeTheme.function)),
+                active,active+1,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        label.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                active, active + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        label.setSpan(new android.text.style.RelativeSizeSpan(0.78f),
+                english ? 0 : 1, english ? 2 : 3, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        button.setText(label);
+        button.setContentDescription(english ? "当前英文，切换中文" : "当前中文，切换英文");
+    }
+
     private void addSogouBottomRow(boolean english) {
         addSogouBottomRow(english, false, false);
     }
@@ -1483,9 +1576,10 @@ public final class KeyboardView extends LinearLayout {
             }
             KeyButton button = addKey(bottom, key.label, key.action, key.weight, horizontalGap, verticalGap);
             if (key.swipe != null) button.setSwipeUpSymbol(key.swipe, () -> callback.onKey(key.swipe));
+            if ("中英".equals(key.action)) highlightLanguage(button, english);
             if (english && "中英".equals(key.action)) {
                 button.setLongPressOnlyAction(() -> callback.onKey("英文输入模式"));
-                button.setContentDescription("中英文切换，长按切换英文单词或字母模式");
+                button.setContentDescription("当前英文，点击切换中文，长按切换英文单词或字母模式");
             }
         }
         addView(bottom, new LayoutParams(-1, unifiedBottomKeyHeight(fiveRows)));
@@ -1551,7 +1645,7 @@ public final class KeyboardView extends LinearLayout {
         String action = String.valueOf(letter);
         String display = action;
         boolean shuangpin = !english && ((OfflineImeService) getContext()).isShuangpin();
-        if (shuangpin) display = shuangpinHint(letter) + "\n" + display;
+        if (shuangpin) display = " " + "\n" + display;
         KeyButton button = addKey(row, display, action, weight, hGap, vGap);
         qwertyLetters.add(button);
         if (!english) {
@@ -1577,14 +1671,6 @@ public final class KeyboardView extends LinearLayout {
             }
         }
         return button;
-    }
-
-    private String shuangpinHint(char key) {
-        String[] values = {"q:iu", "w:ei", "e:e", "r:uan", "t:ue", "y:un", "u:sh/u", "i:ch/i", "o:uo", "p:ie",
-                "a:a", "s:ong", "d:ai", "f:en", "g:eng", "h:ang", "j:an", "k:ing", "l:iang", "z:ou",
-                "x:ia", "c:ao", "v:zh/ui", "b:in", "n:iao", "m:ian"};
-        for (String value : values) if (value.charAt(0) == key) return value.substring(2);
-        return "";
     }
 
     private TouchCorrectionModel.Sample touchSample(KeyButton source, float x, float y) {
@@ -1818,7 +1904,7 @@ public final class KeyboardView extends LinearLayout {
         help.setOnClickListener(v -> {
             RoundedCardPopup menu = RoundedCardPopup.keyboard(getContext(), "拼音输入提示", theme);
             TextView text = new TextView(getContext()); text.setTextSize(15); text.setTextColor(theme.text); text.setPadding(dp(12), dp(12), dp(12), dp(12));
-            text.setText("拼音路径：长音节在前，同长度按 A–Z 排列。点击选择读音，长按可编辑、只解锁此音节或原文上屏。\n\n小鹤双拼：每个音节两个按键，键帽上方显示韵母。单字母零声母双击，如 a→aa；两字母零声母直接输入，如 ai；三字母零声母用首字母加韵母键，如 ang→ah。\n\n空格左右滑动移动光标，上滑切换选择。回车先确认拼音，再次点击才执行发送或换行。");
+            text.setText("拼音路径：长音节在前，同长度按 A–Z 排列。点击选择读音，长按可编辑、只解锁此音节或原文上屏。\n\n双拼：每个音节两个按键，可在双拼设置中反查键位。小鹤示例：单字母零声母双击，如 a→aa；两字母零声母直接输入，如 ai；三字母零声母用首字母加韵母键，如 ang→ah。\n\n空格左右滑动移动光标，上滑切换选择。回车先确认拼音，再次点击才执行发送或换行。");
             ScrollView helpScroll = new ScrollView(getContext()); helpScroll.addView(text); menu.content(helpScroll); showCardMenu(help, menu);
         });
         help.setContentDescription("拼音路径与小鹤双拼帮助");
@@ -2108,9 +2194,12 @@ public final class KeyboardView extends LinearLayout {
         return CandidateHeaderView.blendColor(base, overlay, amount);
     }
 
-    private String composingReading(String raw) {
+    private CharSequence composingReading(String raw) {
         if (raw.isEmpty() || !renderSettings.getBoolean("show_composing", true)) return "";
-        return ((OfflineImeService) getContext()).currentPinyinPath();
+        OfflineImeService service = (OfflineImeService) getContext();
+        String path = service.currentPinyinPath();
+        return service.isShuangpin() && !path.isEmpty() ? service.doubleInput().display(raw, path,
+                renderSettings.getString("sp_display","reading")) : path;
     }
 
     public void showCandidatePage(OfflineImeService.Mode mode, String input,
@@ -2872,12 +2961,12 @@ public final class KeyboardView extends LinearLayout {
     }
 
     private int nineKeyHorizontalGap() {
-        int requested = Math.max(0, Math.min(3, SettingsRepository.integer(renderSettings, "key_gap", KeyboardTheme.DEFAULT_GAP)));
+        int requested = Math.max(0, Math.min(3, Math.round(theme.gap)));
         return KeyboardPlacement.width(getContext(), renderSettings) < 340 ? Math.min(1, requested) : requested;
     }
 
     private int nineKeyVerticalGap() {
-        return Math.max(0, Math.min(3, SettingsRepository.integer(renderSettings, "key_gap", KeyboardTheme.DEFAULT_GAP)));
+        return Math.max(0, Math.min(3, Math.round(theme.gap)));
     }
 
     /** Letter columns use narrower gutters than the spacing between rows. */
@@ -2912,7 +3001,7 @@ public final class KeyboardView extends LinearLayout {
     }
 
     private int candidateHeightDp() {
-        return candidateStyle().barHeight(getContext());
+        return KeyboardPlacement.pad(getContext()) ? Math.max(50,candidateStyle().barHeight(getContext())) : candidateStyle().barHeight(getContext());
     }
 
     private void applyCandidateHeaderSizing() {
@@ -3027,7 +3116,7 @@ public final class KeyboardView extends LinearLayout {
 
     private void applyLayoutPreferences(boolean compactBar) {
         android.content.res.Configuration current = getResources().getConfiguration();
-        int height = compactBar ? candidateHeightDp() + 36 : KeyboardPlacement.height(getContext(), renderSettings);
+        int height = compactBar ? candidateHeightDp() + (KeyboardPlacement.pad(getContext())?50:36) : KeyboardPlacement.height(getContext(), renderSettings);
         long serviceSettingsRev = getContext() instanceof OfflineImeService
                 ? ((OfflineImeService) getContext()).settingsRevision() : 0L;
         String surfaceKey = styleRevision + ":" + serviceSettingsRev + ":" + dark + ':' + floatingLandscape + ':' + compactBar + ':' + current.orientation

@@ -35,13 +35,13 @@ internal class ClipboardController : AutoCloseable {
         submit({}, null)
     }
 
-    fun capture(text: String, stamp: Long, event: Boolean, accepted: Runnable) {
+    fun capture(texts: List<String>, stamp: Long, event: Boolean, accepted: Runnable) {
         val added: BooleanArray = booleanArrayOf(false)
         submit(
             {
                 for (i in 0..2) {
                     try {
-                        added[0] = store.capture(text, stamp, event)
+                        added[0] = store.captureBatch(texts, stamp, event)
                         break
                     } catch (error: RuntimeException) {
                         if (i == 2) throw error

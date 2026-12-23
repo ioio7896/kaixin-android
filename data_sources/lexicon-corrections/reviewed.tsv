@@ -1,0 +1,486 @@
+# 逐词匹配。两列为排除词和读音，三列为词、旧读音、校正读音。依据桌面 shared/lexicon_quality.json 与短词复核结果。
+我门	wo men
+帐蓬	zhang peng
+因该	yin gai
+图书管	tu shu guan
+天燃气	tian ran qi
+莫明其妙	mo ming qi miao
+中是	zhong shi
+中为	zhong wei
+这中	zhe zhong
+中中	zhong zhong
+有要	you yao
+这上	zhe shang
+这说	zhe shuo
+中说	zhong shuo
+这到	zhe dao
+中到	zhong dao
+中要	zhong yao
+对要	dui yao
+这来	zhe lai
+对会	dui hui
+中会	zhong hui
+中来	zhong lai
+东加勒比元	dong jia lei bi yuan	dong jia le bi yuan
+东躲西藏	dong duo xi zang	dong duo xi cang
+临时抱佛	lin shi bao fu	lin shi bao fo
+丹佛	dan fu	dan fo
+丹佛市	dan fu shi	dan fo shi
+丹佛斯	dan fu si	dan fo si
+乌得勒	wu de lei	wu de le
+乌得勒支	wu de lei zhi	wu de le zhi
+乌德勒	wu de lei	wu de le
+乔什	qiao shen	qiao shi
+乔佛里	qiao fu li	qiao fo li
+云寺佛	yun si fu	yun si fo
+井柏然	jing bai ran	jing bo ran
+什一税	shen yi shui	shi yi shui
+什么产品	shen mo chan pin	shen me chan pin
+什么项目	shen mo xiang mu	shen me xiang mu
+什切青	shen qie qing	shi qie qing
+什刹海	shen sha hai	shi cha hai
+什叶派	shen ye pai	shi ye pai
+什科夫	shen ke fu	shi ke fu
+什维克	shen wei ke	shi wei ke
+什维利	shen wei li	shi wei li
+什邡市	shen fang shi	shi fang shi
+仇保兴	chou bao xing	qiu bao xing
+仇士良	chou shi liang	qiu shi liang
+伏尔加格勒	fu er jia ge lei	fu er jia ge le
+会稽山	hui ji shan	kuai ji shan
+伦斯勒	lun si lei	lun si le
+伽师县	ga shi xian	jia shi xian
+佛兰德	fu lan de	fo lan de
+佛冈县	fu gang xian	fo gang xian
+佛利	fu li	fo li
+佛国	fu guo	fo guo
+佛坪县	fu ping xian	fo ping xian
+佛尔	fu er	fo er
+佛州	fu zhou	fo zhou
+佛得角	fu de jiao	fo de jiao
+佛拉	fu la	fo la
+佛拉芒	fu la mang	fo la mang
+佛斯	fu si	fo si
+佛朗	fu lang	fo lang
+佛朗哥	fu lang ge	fo lang ge
+佛格森	fu ge sen	fo ge sen
+佛牌	fu pai	fo pai
+佛罗伦	fu luo lun	fo luo lun
+佛罗多	fu luo duo	fo luo duo
+佛罗里	fu luo li	fo luo li
+佛罗里达	fu luo li da	fo luo li da
+佛罗里达海峡	fu luo li da hai xia	fo luo li da hai xia
+佛莱契	fu lai qi	fo lai qi
+佛莱明	fu lai ming	fo lai ming
+佛莱迪	fu lai di	fo lai di
+佛蒙特	fu meng te	fo meng te
+佛蒙特州	fu meng te zhou	fo meng te zhou
+佛诞节	fu dan jie	fo dan jie
+佛说	fu shuo	fo shuo
+佛跳墙	fu tiao qiang	fo tiao qiang
+佛道	fu dao	fo dao
+佛里曼	fu li man	fo li man
+佛香阁	fu xiang ge	fo xiang ge
+便宜从事	pian yi cong shi	bian yi cong shi
+便宜施行	pian yi shi xing	bian yi shi xing
+便宜行事	pian yi xing shi	bian yi xing shi
+俄勒冈	e lei gang	e le gang
+俄勒冈州	e lei gang zhou	e le gang zhou
+信佛	xin fu	xin fo
+偷鸡不着	tou ji bu zhe	tou ji bu zhao
+僧伽	seng ga	seng jia
+僧伽罗	seng ga luo	seng jia luo
+儒勒	ru lei	ru le
+克什克腾旗	ke shen ke teng qi	ke shi ke teng qi
+克佩勒	ke pei lei	ke pei le
+克勒	ke lei	ke le
+克勒尔	ke lei er	ke le er
+克勒斯	ke lei si	ke le si
+克勒青	ke lei qing	ke le qing
+克孜勒	ke zi lei	ke zi le
+克孜勒苏柯尔克孜自治州	ke zi lei su ke er ke zi zi zhi zhou	ke zi le su ke er ke zi zi zhi zhou
+克莱斯勒	ke lai si lei	ke lai si le
+克里什	ke li shen	ke li shi
+内勒	nei lei	nei le
+凯勒	kai lei	kai le
+凯斯勒	kai si lei	kai si le
+列宁格勒	lie ning ge lei	lie ning ge le
+列宁格勒大学	lie ning ge lei da xue	lie ning ge le da xue
+别勒古	bie lei gu	bie le gu
+刺参	ci can	ci shen
+加勒	jia lei	jia le
+加勒斯	jia lei si	jia le si
+加勒比	jia lei bi	jia le bi
+加勒比地区	jia lei bi di qu	jia le bi di qu
+加勒特	jia lei te	jia le te
+加异勒	jia yi lei	jia yi le
+加缪	jia mou	jia miu
+加里宁格勒州	jia li ning ge lei zhou	jia li ning ge le zhou
+勒克斯	lei ke si	le ke si
+勒克瑙	lei ke nao	le ke nao
+勒内	lei nei	le nei
+勒夫	lei fu	le fu
+勒姆	lei mu	le mu
+勒尔	lei er	le er
+勒布朗	lei bu lang	le bu lang
+勒庞	lei pang	le pang
+勒拿河	lei na he	le na he
+勒斯	lei si	le si
+勒曼	lei man	le man
+勒梅尔	lei mei er	le mei er
+勒纳	lei na	le na
+勒诺	lei nuo	le nuo
+勒贝尔	lei bei er	le bei er
+勒贝格	lei bei ge	le bei ge
+包勒德	bao lei de	bao le de
+千佛岩	qian fu yan	qian fo yan
+千佛洞	qian fu dong	qian fo dong
+单田芳	dan tian fang	shan tian fang
+单立文	dan li wen	shan li wen
+单雄信	dan xiong xin	shan xiong xin
+单霁翔	dan ji xiang	shan ji xiang
+卡什	ka shen	ka shi
+卡佛	ka fu	ka fo
+卡勒	ka lei	ka le
+卡尔迈勒	ka er mai lei	ka er mai le
+卡迈勒	ka mai lei	ka mai le
+印古什	yin gu shen	yin gu shi
+厄加勒斯角	e jia lei si jiao	e jia le si jiao
+史匹柏	shi pi bai	shi pi bo
+吉勒	ji lei	ji le
+吉尔伽	ji er ga	ji er jia
+吕勒奥	lv lei ao	lv le ao
+周佛海	zhou fu hai	zhou fo hai
+周柏豪	zhou bai hao	zhou bo hao
+和修佛	he xiu fu	he xiu fo
+哈什	ha shen	ha shi
+哈佛	ha fu	ha fo
+哈佛商学院	ha fu shang xue yuan	ha fo shang xue yuan
+哈佛大学	ha fu da xue	ha fo da xue
+哈勒	ha lei	ha le
+哈勒姆	ha lei mu	ha le mu
+哈勒尔	ha lei er	ha le er
+哈勒欣	ha lei xin	ha le xin
+哈斯勒	ha si lei	ha si le
+四面佛	si mian fu	si mian fo
+图勒	tu lei	tu le
+圣赫勒拿岛	sheng he lei na dao	sheng he le na dao
+埃勒格	ai lei ge	ai le ge
+埃尔比勒	ai er bi lei	ai er bi le
+基什	ji shen	ji shi
+塔什	ta shen	ta shi
+塔什库尔干塔吉克	ta shen ku er gan ta ji ke	ta shi ku er gan ta ji ke
+塔勒	ta lei	ta le
+塔那那利佛	ta na na li fu	ta na na li fo
+塞佛特	sai fu te	sai fo te
+塞勒	sai lei	sai le
+塞勒姆	sai lei mu	sai le mu
+塞勒斯	sai lei si	sai le si
+塞缪尔	sai mou er	sai miu er
+多佛	duo fu	duo fo
+多佛尔	duo fu er	duo fo er
+多普勒	duo pu lei	duo pu le
+够不着	gou bu zhe	gou bu zhao
+够得着	gou de zhe	gou de zhao
+大佛	da fu	da fo
+大佛湾	da fu wan	da fo wan
+夫差	fu cha	fu chai
+奥什	ao shen	ao shi
+奥什州	ao shen zhou	ao shi zhou
+奥利佛	ao li fu	ao li fo
+奥勒	ao lei	ao le
+奥斯勒	ao si lei	ao si le
+奥立佛	ao li fu	ao li fo
+威斯勒	wei si lei	wei si le
+学佛	xue fu	xue fo
+安装不了	an zhuang bu le	an zhuang bu liao
+富勒	fu lei	fu le
+富勒姆	fu lei mu	fu le mu
+富勒烯	fu lei xi	fu le xi
+小布什	xiao bu shen	xiao bu shi
+尔勒	er lei	er le
+尼什	ni shen	ni shi
+崔佛	cui fu	cui fo
+巴勒	ba lei	ba le
+巴勒斯	ba lei si	ba le si
+巴勒莫	ba lei mo	ba le mo
+巴特勒	ba te lei	ba te le
+布什	bu shen	bu shi
+布什尔	bu shen er	bu shi er
+布加勒斯特	bu jia lei si te	bu jia le si te
+布勒	bu lei	bu le
+布勒斯	bu lei si	bu le si
+布雪勒	bu xue lei	bu xue le
+希勒	xi lei	xi le
+希特勒	xi te lei	xi te le
+帕勒姆	pa lei mu	pa le mu
+帕勒莫	pa lei mo	pa le mo
+席勒	xi lei	xi le
+平凹散文	ping ao san wen	ping wa san wen
+广佛	guang fu	guang fo
+广佛华	guang fu hua	guang fo hua
+库什	ku shen	ku shi
+库勒	ku lei	ku le
+库勒湖	ku lei hu	ku le hu
+库尔勒市	ku er lei shi	ku er le shi
+库柏	ku bai	ku bo
+康巴什	kang ba shen	kang ba shi
+开普勒	kai pu lei	kai pu le
+张德勒	zhang de lei	zhang de le
+彭加勒	peng jia lei	peng jia le
+彼得格勒	bi de ge lei	bi de ge le
+得不着	de bu zhe	de bu zhao
+德勒	de lei	de le
+德勒斯	de lei si	de le si
+德布勒森	de bu lei sen	de bu le sen
+恩格勒	en ge lei	en ge le
+惠勒	hui lei	hui le
+惠斯勒	hui si lei	hui si le
+成佛	cheng fu	cheng fo
+戴姆勒	dai mu lei	dai mu le
+扎什伦布寺	zha shen lun bu si	zha shi lun bu si
+扎赫勒	zha he lei	zha he le
+打不着	da bu zhe	da bu zhao
+托勒密	tuo lei mi	tuo le mi
+托勒尔	tuo lei er	tuo le er
+托夫勒	tuo fu lei	tuo fu le
+找不着	zhao bu zhe	zhao bu zhao
+抛头露面	pao tou lou mian	pao tou lu mian
+拉什	la shen	la shi
+拉什科	la shen ke	la shi ke
+拉什迪	la shen di	la shi di
+摸得着	mo de zhe	mo de zhao
+撒勒	sa lei	sa le
+撒勒人	sa lei ren	sa le ren
+文格勒	wen ge lei	wen ge le
+斯卡伯勒	si ka bo lei	si ka bo le
+斯大林格勒	si da lin ge lei	si da lin ge le
+斯居勒季	si ju lei ji	si ju le ji
+斯琴格勒	si qin ge lei	si qin ge le
+斯蒂勒	si di lei	si di le
+施蒂勒	shi di lei	shi di le
+昌废佛	chang fei fu	chang fei fo
+普什图	pu shen tu	pu shi tu
+普勒	pu lei	pu le
+普勒著	pu lei zhu	pu le zhu
+曼德勒	man de lei	man de le
+曾之乔	ceng zhi qiao	zeng zhi qiao
+曾仕强	ceng shi qiang	zeng shi qiang
+曾侯乙	ceng hou yi	zeng hou yi
+曾俊华	ceng jun hua	zeng jun hua
+曾健超	ceng jian chao	zeng jian chao
+曾公亮	ceng gong liang	zeng gong liang
+曾国荃	ceng guo quan	zeng guo quan
+曾国藩	ceng guo fan	zeng guo fan
+曾培炎	ceng pei yan	zeng pei yan
+曾宝仪	ceng bao yi	zeng bao yi
+曾宪梓	ceng xian zi	zeng xian zi
+曾希圣	ceng xi sheng	zeng xi sheng
+曾庆红	ceng qing hong	zeng qing hong
+曾志伟	ceng zhi wei	zeng zhi wei
+曾思玉	ceng si yu	zeng si yu
+曾文溪	ceng wen xi	zeng wen xi
+曾氏	ceng shi	zeng shi
+曾沛慈	ceng pei ci	zeng pei ci
+曾纪泽	ceng ji ze	zeng ji ze
+曾荫权	ceng yin quan	zeng yin quan
+曾都区	ceng dou qu	zeng du qu
+曾金燕	ceng jin yan	zeng jin yan
+曾铭宗	ceng ming zong	zeng ming zong
+朴信惠	pu xin hui	piao xin hui
+朴廷桓	pu ting huan	piao ting huan
+朴成哲	pu cheng zhe	piao cheng zhe
+朴敏英	pu min ying	piao min ying
+朴智星	pu zhi xing	piao zhi xing
+朴槿惠	pu jin hui	piao jin hui
+朴正熙	pu zheng xi	piao zheng xi
+朴永训	pu yong xun	piao yong xun
+朴泰桓	pu tai huan	piao tai huan
+朴海镇	pu hai zhen	piao hai zhen
+朴灿烈	pu can lie	piao can lie
+朴赞郁	pu zan yu	piao zan yu
+杜伊勒	du yi lei	du yi le
+杜勒斯	du lei si	du le si
+杜勒西	du lei xi	du le xi
+杨杏佛	yang xing fu	yang xing fo
+杰佛瑞	jie fu rui	jie fo rui
+杰佛逊	jie fu xun	jie fo xun
+杰佛里	jie fu li	jie fo li
+杰勒德	jie lei de	jie le de
+林格勒	lin ge lei	lin ge le
+柏克	bai ke	bo ke
+柏克曼	bai ke man	bo ke man
+柏克莱	bai ke lai	bo ke lai
+柏斯	bai si	bo si
+柏柏尔	bai bai er	bo bo er
+柏格	bai ge	bo ge
+柏格森	bai ge sen	bo ge sen
+柏辽兹	bai liao zi	bo liao zi
+柏金斯	bai jin si	bo jin si
+柏金逊	bai jin xun	bo jin xun
+柔佛	rou fu	rou fo
+柔佛州	rou fu zhou	rou fo zhou
+查亚峰	cha ya feng	zha ya feng
+查嗣庭	cha si ting	zha si ting
+查慎行	cha shen xing	zha shen xing
+查继佐	cha ji zuo	zha ji zuo
+查良镛	cha liang yong	zha liang yong
+格什温	ge shen wen	ge shi wen
+格列佛	ge lie fu	ge lie fo
+格则勒	ge ze lei	ge ze le
+格勒	ge lei	ge le
+格卢勒	ge lu lei	ge lu le
+格罗斯伊斯勒	ge luo si yi si lei	ge luo si yi si le
+桑德勒	sang de lei	sang de le
+梅勒	mei lei	mei le
+梅勒章	mei lei zhang	mei le zhang
+欢喜佛	huan xi fu	huan xi fo
+比什凯克	bi shen kai ke	bi shi kai ke
+比勒	bi lei	bi le
+比勒菲	bi lei fei	bi le fei
+沃什	wo shen	wo shi
+沃勒	wo lei	wo le
+沃勒贝克	wo lei bei ke	wo le bei ke
+沃尔什	wo er shen	wo er shi
+沙勒罗瓦	sha lei luo wa	sha le luo wa
+法勒	fa lei	fa le
+法勒亚	fa lei ya	fa le ya
+波勒	bo lei	bo le
+泰勒	tai lei	tai le
+泰勒展开	tai lei zhan kai	tai le zhan kai
+泰勒斯	tai lei si	tai le si
+泽鲁阿勒	ze lu a lei	ze lu a le
+洛克菲勒	luo ke fei lei	luo ke fei le
+海勒	hai lei	hai le
+海特勒	hai te lei	hai te le
+温克勒	wen ke lei	wen ke le
+潘玮柏	pan wei bai	pan wei bo
+熊佛西	xiong fu xi	xiong fo xi
+爱勒特	ai lei te	ai le te
+牟尼佛	mou ni fu	mou ni fo
+特勒	te lei	te le
+特勒克	te lei ke	te le ke
+特勒姆	te lei mu	te le mu
+特勒斯	te lei si	te le si
+王勒尔	wang lei er	wang le er
+珍妮佛	zhen ni fu	zhen ni fo
+瓦勒拉	wa lei la	wa le la
+瓦勒海	wa lei hai	wa le hai
+瓦赫什	wa he shen	wa he shi
+用不了	yong bu le	yong bu liao
+用不了了	yong bu le le	yong bu liao le
+用不着	yong bu zhe	yong bu zhao
+用得着	yong de zhe	yong de zhao
+盖丽丽	gai li li	ge li li
+盖勒	gai lei	gai le
+盖叫天	gai jiao tian	ge jiao tian
+睡不着	shui bu zhe	shui bu zhao
+石勒	shi lei	shi le
+石勒苏	shi lei su	shi le su
+福勒	fu lei	fu le
+科勒	ke lei	ke le
+科特勒	ke te lei	ke te le
+科迪勒拉	ke di lei la	ke di le la
+穆列什	mu lie shen	mu lie shi
+穆勒	mu lei	mu le
+策勒县	ce lei xian	ce le xian
+管不着	guan bu zhe	guan bu zhao
+米什科尔茨	mi shen ke er ci	mi shi ke er ci
+米克洛什	mi ke luo shen	mi ke luo shi
+米勒	mi lei	mi le
+米勒兰	mi lei lan	mi le lan
+米勒德	mi lei de	mi le de
+米德勒	mi de lei	mi de le
+米迦勒	mi jia lei	mi jia le
+约什	yue shen	yue shi
+纳什	na shen	na shi
+绍罗什	shao luo shen	shao luo shi
+维勒	wei lei	wei le
+缪斯	mou si	miu si
+缪荃孙	mou quan sun	miao quan sun
+罗什	luo shen	luo shi
+美国哈佛大学	mei guo ha fu da xue	mei guo ha fo da xue
+翟天临	di tian lin	zhai tian lin
+翟志刚	di zhi gang	zhai zhi gang
+老布什	lao bu shen	lao bu shi
+耶佛	ye fu	ye fo
+胡佛	hu fu	hu fo
+能成佛	neng cheng fu	neng cheng fo
+艾什	ai shen	ai shi
+艾佛森	ai fu sen	ai fo sen
+艾佛瑞	ai fu rui	ai fo rui
+艾勒	ai lei	ai le
+艾斯勒	ai si lei	ai si le
+苏泊尔	su po er	su bo er
+英格利什港	ying ge li shen gang	ying ge li shi gang
+范佛里	fan fu li	fan fo li
+药师佛	yao shi fu	yao shi fo
+莱佛士	lai fu shi	lai fo shi
+萨勒特	sa lei te	sa le te
+萨勒诺	sa lei nuo	sa le nuo
+萨德勒	sa de lei	sa de le
+萨格勒布	sa ge lei bu	sa ge le bu
+萨缪尔	sa mou er	sa miu er
+萨赫勒	sa he lei	sa he le
+蒂勒	di lei	di le
+蒂米什瓦拉	di mi shen wa la	di mi shi wa la
+蒋友柏	jiang you bai	jiang you bo
+蒙特勒	meng te lei	meng te le
+蔡李佛	cai li fu	cai li fo
+薄一波	bao yi bo	bo yi bo
+薄伽丘	bao ga qiu	bo jia qiu
+薄伽梵	bao ga fan	bo jia fan
+薄太后	bao tai hou	bo tai hou
+薄熙来	bao xi lai	bo xi lai
+薄瑞光	bao rui guang	bo rui guang
+藏羚羊	cang ling yang	zang ling yang
+西什库	xi shen ku	xi shi ku
+要不了	yao bu le	yao bu liao
+见不着	jian bu zhe	jian bu zhao
+解振华	jie zhen hua	xie zhen hua
+诸佛	zhu fu	zhu fo
+贝拿勒斯	bei na lei si	bei na le si
+费德勒	fei de lei	fei de le
+贾平凹	jia ping ao	jia ping wa
+贾斯柏	jia si bai	jia si bo
+赫勒拿	he lei na	he le na
+辛德勒	xin de lei	xin de le
+达什	da shen	da shi
+达勒姆	da lei mu	da le mu
+还退不了	hai tui bu le	hai tui bu liao
+连卡佛	lian ka fu	lian ka fo
+迦勒	jia lei	jia le
+迪基勒	di ji lei	di ji le
+通什市	tong shen shi	tong shi shi
+郝柏村	hao bai cun	hao bo cun
+重做	zhong zuo	chong zuo
+钱伟长	qian wei zhang	qian wei chang
+钱德勒	qian de lei	qian de le
+锡林郭勒	xi lin guo lei	xi lin guo le
+锡林郭勒盟	xi lin guo lei meng	xi lin guo le meng
+阿什	a shen	a shi
+阿什利	a shen li	a shi li
+阿什哈巴德	a shen ha ba de	a shi ha ba de
+阿什杜德	a shen du de	a shi du de
+阿什顿	a shen dun	a shi dun
+阿佛洛	a fu luo	a fo luo
+阿努什	a nu shen	a nu shi
+阿勒	a lei	a le
+阿勒颇	a lei po	a le po
+阿卜杜勒	a bo du lei	a bo du le
+阿古柏	a gu bai	a gu bo
+阿尔佛	a er fu	a er fo
+阿尔勒	a er lei	a er le
+阿德勒	a de lei	a de le
+阿里什	a li shen	a li shi
+陈之佛	chen zhi fu	chen zhi fo
+陈柏霖	chen bai lin	chen bo lin
+雪佛龙	xue fu long	xue fo long
+饶勒斯	rao lei si	rao le si
+马什	ma shen	ma shi
+马什哈德	ma shen ha de	ma shi ha de
+马什港	ma shen gang	ma shi gang
+马拉卡勒	ma la ka lei	ma la ka le
+麦佛莱	mai fu lai	mai fo lai
+齐格勒	qi ge lei	qi ge le
+怎么说	zen mo shuo	zen me shuo

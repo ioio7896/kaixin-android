@@ -25,6 +25,21 @@ internal object KeyboardBackgroundStore {
     private const val FILE_NAME: String = "keyboard_bg.jpg"
     private const val MAX_EDGE_PX: Int = 960
     private var cachedBitmap: Bitmap? = null
+    private var frosted: Bitmap? = null
+    private var blurScale = 0
+
+    @JvmStatic
+    @Synchronized
+    fun wallpaper(context: Context, theme: KeyboardTheme): Bitmap? {
+        val source = load(context) ?: return null
+        val scale = maxOf(if (theme.keyStyle == KeyboardTheme.STYLE_GLASS) 8 else 1, theme.blur)
+        if (scale <= 1) return source
+        if (scale != blurScale) frosted = null
+        blurScale = scale
+        return frosted ?: Bitmap.createScaledBitmap(source, maxOf(1, source.width / scale),
+            maxOf(1, source.height / scale), true).also { frosted = it }
+    }
+
     private var cachedStamp: Long = -1L
 
     @JvmStatic
@@ -57,6 +72,7 @@ internal object KeyboardBackgroundStore {
             opts.inPreferredConfig = Bitmap.Config.RGB_565
             val decoded: Bitmap? = BitmapFactory.decodeFile(file.getAbsolutePath(), opts)
             if (decoded != null) {
+                frosted = null
                 cachedBitmap = decoded
                 cachedStamp = stamp
                 return decoded
@@ -71,6 +87,7 @@ internal object KeyboardBackgroundStore {
     @Synchronized
     fun trimMemory() {
         cachedBitmap = null
+        frosted = null
         cachedStamp = -1L
     }
 

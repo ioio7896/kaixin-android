@@ -1,6 +1,9 @@
 package com.example.offlineime
 
 import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Path
+import android.graphics.Shader
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
@@ -10,9 +13,7 @@ import android.graphics.RectF
 import android.graphics.drawable.Drawable
 
 /** Draws the same key faces in the IME and the settings preview. */
-internal class KeyCapDrawable : Drawable {
-    private val theme: KeyboardTheme
-    private val density: Float
+internal class KeyCapDrawable(private val theme: KeyboardTheme, private val density: Float) : Drawable() {
     private val paint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val face: RectF = RectF()
     private val outline: RectF = RectF()
@@ -26,10 +27,42 @@ internal class KeyCapDrawable : Drawable {
     private var ringWidth: Float = 0f
     private var alpha: Int = 255
     private var pressed: Boolean = false
+    private val floating = theme.keyStyle == KeyboardTheme.STYLE_FLOAT
+    private val ceramic = theme.keyStyle == KeyboardTheme.STYLE_CERAMIC
+    private val glass = theme.keyStyle == KeyboardTheme.STYLE_GLASS
+    private val mechanical = theme.keyStyle == KeyboardTheme.STYLE_MECHANICAL
+    private val shape = Path()
+    private var glaze: Shader? = null
+    private var glazeColor = 0
+    private var glazeHeight = 0f
 
-    constructor(theme: KeyboardTheme, density: Float) {
-        this.theme = theme
-        this.density = density
+    private fun drawSurface(canvas: Canvas, r: Float) {
+        if (!floating && !ceramic || r == 0f) {
+            canvas.drawRoundRect(face, r, r, paint)
+            return
+        }
+        // Extended cubic corners ease the straight sides into the curve.
+        val l = face.left
+        val t = face.top
+        val b = face.bottom
+        val x = face.right
+        val d = minOf(r * 1.36f, face.width()/2, face.height()/2)
+        val c = d * .31f
+        shape.rewind()
+        shape.moveTo(l+d,t)
+        shape.lineTo(x-d,t)
+        shape.cubicTo(x-c,t,x,t+c,x,t+d)
+        shape.lineTo(x,b-d)
+        shape.cubicTo(x,b-c,x-c,b,x-d,b)
+        shape.lineTo(l+d,b)
+        shape.cubicTo(l+c,b,l,b-c,l,b-d)
+        shape.lineTo(l,t+d)
+        shape.cubicTo(l,t+c,l+c,t,l+d,t)
+        shape.close()
+        canvas.drawPath(shape,paint)
+    }
+
+    init {
         radiusDp = theme.radius
         paint.setStrokeCap(Paint.Cap.ROUND)
     }
@@ -62,7 +95,9 @@ internal class KeyCapDrawable : Drawable {
             }
         }
         val pressed: Int =
-            KeyboardTheme.mix(
+            theme.pressOverride ?: if (theme.skinId == "cloud" && !functionKey && !theme.hasCustomLetterColor && !theme.isBorderless())
+                (if (theme.isDark) 0xff484e5b.toInt() else 0xffdce5fc.toInt())
+            else KeyboardTheme.mix(
                 (if (functionKey) theme.function else theme.key),
                 theme.accent,
                 (if (theme.isDark) 0.30 else 0.18),
@@ -72,9 +107,9 @@ internal class KeyCapDrawable : Drawable {
                 theme.keyBorder
             else Color.TRANSPARENT)
         setStyle(
-            normal,
+            if (glass) KeyboardTheme.withAlpha(normal, if (theme.hasCustomBackground) 176 else 209) else normal,
             pressed,
-            theme.keyShadow,
+            if (mechanical) KeyboardTheme.mix(normal, Color.BLACK, .32) else theme.keyShadow,
             border,
             theme.keyHighlight,
             Color.TRANSPARENT,
@@ -96,9 +131,9 @@ internal class KeyCapDrawable : Drawable {
 
     fun setSelectedStyle(normal: Int, pressed: Int, locked: Boolean) {
         setStyle(
-            normal,
+            if (glass) KeyboardTheme.withAlpha(normal, if (theme.hasCustomBackground) 176 else 209) else normal,
             pressed,
-            theme.keyShadow,
+            if (mechanical) KeyboardTheme.mix(normal, Color.BLACK, .32) else theme.keyShadow,
             theme.keyBorder,
             Color.TRANSPARENT,
             theme.accent,
@@ -118,7 +153,7 @@ internal class KeyCapDrawable : Drawable {
         normalColor = normal
         pressedColor = pressed
         lipColor = lip
-        borderColor = border
+        borderColor = if (glass) 0x66ffffff else border
         highlightColor = highlight
         ringColor = ring
         this.ringWidth = ringWidth
@@ -126,16 +161,22 @@ internal class KeyCapDrawable : Drawable {
     }
 
     fun faceOffset(pressed: Boolean): Float =
-        lipHeight(getBounds().height()) * ((if (pressed) 0.35f else -0.5f))
+        lipHeight(getBounds().height()) * ((if (pressed) 0.85f * theme.motion.coerceAtMost(1f) - .5f else -.5f))
 
     private fun lipHeight(height: Int): Float =
-        (if (theme.isSculpted()) Math.min(1.5f * density, height * 0.20f) else 0f)
+        minOf(height * .2f, theme.depth * density * when {
+            floating -> .7f
+            ceramic -> 1f
+            mechanical -> 3f
+            theme.isSculpted() -> 1.5f
+            else -> 0f
+        })
 
     override fun draw(canvas: Canvas) {
         val bounds: Rect = getBounds()
         if (bounds.isEmpty()) return
         val lip: Float = lipHeight(bounds.height())
-        val shift: Float = (if (pressed) lip * 0.85f else 0f)
+        val shift: Float = (if (pressed) lip * 0.85f * theme.motion.coerceAtMost(1f) else 0f)
         face.set(
             bounds.left.toFloat(),
             bounds.top + shift,
@@ -146,35 +187,32 @@ internal class KeyCapDrawable : Drawable {
         val radius: Float =
             Math.max(
                 0f,
-                Math.min(radiusDp * density, Math.min(face.width(), face.height()) * limit),
+                Math.min(radiusDp * (if (mechanical) .48f else if (ceramic) 1.3f else 1f) * density, Math.min(face.width(), face.height()) * limit),
             )
         paint.setStyle(Paint.Style.FILL)
         if (lip > 0f && !pressed) {
-            // Keep the underside out of the translucent face so wallpaper can show through it.
-            val save: Int = canvas.save()
-            canvas.clipRect(
-                bounds.left.toFloat(),
-                face.bottom,
-                bounds.right.toFloat(),
-                bounds.bottom.toFloat(),
-            )
-            setColor(lipColor)
-            canvas.drawRoundRect(
-                bounds.left.toFloat(),
-                bounds.top + lip,
-                bounds.right.toFloat(),
-                bounds.bottom.toFloat(),
-                radius,
-                radius,
-                paint,
-            )
-            canvas.restoreToCount(save)
+            setColor(KeyboardTheme.withAlpha(lipColor, (theme.shadow * (if (floating) 260 else 510)).toInt().coerceIn(0,255)))
+            face.offset(0f, lip)
+            drawSurface(canvas, radius)
+            face.offset(0f, -lip)
         }
-        setColor((if (pressed) pressedColor else normalColor))
-        if (paint.getAlpha() > 0) canvas.drawRoundRect(face, radius, radius, paint)
+        setColor(if (pressed) pressedColor else normalColor)
+        paint.alpha = (paint.alpha * theme.opacity).toInt()
+        if (ceramic && !pressed && face.height() > 0f) {
+            if (glaze == null || glazeColor != normalColor || glazeHeight != face.height()) {
+                glazeColor = normalColor
+                glazeHeight = face.height()
+                glaze = LinearGradient(0f,face.top,0f,face.bottom,
+                    KeyboardTheme.mix(normalColor, Color.WHITE, .09),
+                    KeyboardTheme.mix(normalColor, Color.BLACK, .055), Shader.TileMode.CLAMP)
+            }
+            paint.shader = glaze
+        }
+        if (paint.alpha > 0) drawSurface(canvas, radius)
+        paint.shader = null
         paint.setStyle(Paint.Style.STROKE)
         val strokeWidth: Float = (if (ringWidth > 0f) ringWidth else Math.max(1f, 0.55f * density))
-        setColor((if (ringWidth > 0f) ringColor else borderColor))
+        setColor((if (ringWidth > 0f) ringColor else if (theme.border > 0f && !theme.isBorderless()) KeyboardTheme.withAlpha(theme.text, (255 * theme.border).toInt()) else borderColor))
         if (paint.getAlpha() > 0 && face.width() > strokeWidth && face.height() > strokeWidth) {
             val half: Float = strokeWidth * 0.5f
             outline.set(face)
@@ -188,7 +226,7 @@ internal class KeyCapDrawable : Drawable {
             )
         }
         val inset: Float = radius + density
-        if (lip > 0f && !pressed && face.width() > 2f * inset && Color.alpha(highlightColor) > 0) {
+        if (!floating && lip > 0f && !pressed && face.width() > 2f * inset && Color.alpha(highlightColor) > 0) {
             setColor(highlightColor)
             paint.setStrokeWidth(Math.max(1f, 0.65f * density))
             val y: Float = face.top + Math.max(1f, density)

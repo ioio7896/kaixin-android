@@ -42,7 +42,7 @@ internal class KeyFeedback {
                     ("haptic" == key) ||
                     ("sound" == key) ||
                     ("haptic_strength" == key) ||
-                    ("sound_volume" == key)
+                    key in listOf("sound_volume", "vibration_enabled", "audio_enabled", "sound_type")
             )
                 reload()
         }
@@ -64,7 +64,7 @@ internal class KeyFeedback {
                 )
                 .orEmpty()
         hapticLevel =
-            (if ("off" == haptic) 0
+            (if (!preferences.getBoolean("vibration_enabled", haptic != "off")) 0
             else (if ("light" == haptic) 1 else (if ("strong" == haptic) 3 else 2)))
         val sound =
             preferences
@@ -74,8 +74,8 @@ internal class KeyFeedback {
                 )
                 .orEmpty()
         soundVolume =
-            (if ("low" == sound) 0.25f
-            else (if ("medium" == sound) 0.55f else (if ("high" == sound) 1f else 0f)))
+            (if (!preferences.getBoolean("audio_enabled", sound != "off")) 0f else if ("low" == sound) 0.25f
+            else (if ("medium" == sound) 0.55f else (if ("high" == sound) 1f else 0.55f)))
     }
 
     fun press(view: View) {
@@ -122,7 +122,11 @@ internal class KeyFeedback {
         if (level > 0) effects?.get(level)?.let { vibrator?.vibrate(it) }
         val volume: Float = soundVolume
         if (volume > 0 && audioManager != null)
-            audioManager.playSoundEffect(AudioManager.FX_KEY_CLICK, volume)
+            audioManager.playSoundEffect(when (preferences.getString("sound_type","click")) {
+                "key" -> AudioManager.FX_KEYPRESS_STANDARD
+                "return" -> AudioManager.FX_KEYPRESS_RETURN
+                else -> AudioManager.FX_KEY_CLICK
+            }, volume)
     }
 
     fun quietFor(milliseconds: Long): Boolean =

@@ -393,3 +393,48 @@ fn conversation_ranking_preserves_readings_context_and_complete_paths() {
     assert_eq!(query(MODE_PINYIN, "xitonghuifu", flags | F_BASIC_CONTEXT, 72)[0].word, "系统恢复");
     assert!(query(MODE_PINYIN, "huifuxinxi", F_FULL, 72).iter().all(|c| c.tier != TIER_COMPOSED));
 }
+
+#[test]
+fn reviewed_readings_and_direct_words_survive_all_frames() {
+    use kaixin_engine::engine::{F_SENTENCE, TIER_COMPOSED};
+    let fixture = Fixture::new();
+    for folder in ["lexicon/zh", "lexicon/zh-ext"] {
+        fs::create_dir_all(fixture.0.join(folder)).unwrap();
+    }
+    for file in [
+        "lexicon/en/kaixin_common_english.txt",
+        "lexicon/en/kaixin_mixed_100.txt",
+        "data_sources/lexicon-corrections/rules.tsv",
+        "data_sources/lexicon-corrections/idioms.txt",
+        "data_sources/lexicon-corrections/organizations.txt",
+    ] {
+        fixture.write(file, "");
+    }
+    fixture.write("lexicon/core/words.txt", concat!(
+        "图书管\ttu shu guan\t9999\n图书馆\ttu shu guan\t9000\n",
+        "图书\ttu shu\t8700\n东躲西藏\tdong duo xi zang\t8300\n",
+        "用不了\tyong bu le\t9500\n用不了\tyong bu liao\t2600\n",
+        "行情\thang qing\t7500\n",
+    ));
+    fixture.write("data_sources/desktop_single_char_readings.txt",
+        "航\thang\t9000\n亲\tqin\t9000\n管\tguan\t8000\n关\tguan\t7800\n");
+    fixture.write("data_sources/language-model/collocations.tsv", "");
+    let output = fixture.0.join("reviewed.dict");
+    compile::build(&fixture.0, &output, None).unwrap();
+    let engine = Engine::new(Backing::Owned(fs::read(output).unwrap())).unwrap();
+    for (raw, expected) in [
+        ("tushuguan", "图书馆"), ("hangqin", "行情"),
+        ("dongduoxi", "东躲西藏"), ("dongduoxicang", "东躲西藏"), ("yongbuliao", "用不了"),
+    ] {
+        for limit in [1, 24, 72, 256] {
+            let rows = engine.query(&Request {
+                mode: MODE_PINYIN, raw, parts: None, prev2: "", prev: "",
+                flags: F_FULL | F_SHORT | F_SENTENCE, limit,
+                touch_corrections: &[], creation_strokes: "",
+            });
+            assert_eq!(rows[0].word, expected, "{raw} at {limit}");
+            assert_eq!(rows[0].consumed, raw.len());
+            assert!(rows.iter().all(|c| c.word != "图书管" && c.tier != TIER_COMPOSED));
+        }
+    }
+}

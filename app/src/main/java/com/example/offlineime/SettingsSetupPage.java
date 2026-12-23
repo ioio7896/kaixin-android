@@ -229,6 +229,7 @@ final class SettingsSetupPage {
         UiTokens.Palette palette = host.palette();
         homeSetupDescription.setText(state == 0 ? "尚未启用，点此开始设置"
                 : state == 1 ? "已启用，还需选择为当前输入法" : "已设为当前输入法");
+        homeSetupTitle.setText(state==2?"✓  已设为默认输入法":host.getString(R.string.settings_setup_entry));
         homeSetupDescription.setVisibility(state == 2 ? View.GONE : View.VISIBLE);
         homeSetupCard.setContentDescription(homeSetupTitle.getText() + "，" + homeSetupDescription.getText()
                 + "，点击查看设置步骤");
